@@ -7,6 +7,7 @@
   --text-dim: rgba(255, 255, 255, 0.48);
   --primary-color: #3a4a6b;
   --secondary-color: #1f2433;
+  --ascii-size: min(64vh, 52vw, 640px);
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
 }
 
@@ -35,7 +36,6 @@ body {
   height: 100%;
   display: grid;
   place-items: center;
-  padding: 28px;
   transition: opacity 0.45s ease;
 }
 
@@ -47,8 +47,8 @@ body {
 
 .ambient-glow {
   position: absolute;
-  width: min(70vw, 720px);
-  height: min(70vw, 720px);
+  width: calc(var(--ascii-size) * 1.65);
+  height: calc(var(--ascii-size) * 1.65);
   border-radius: 50%;
   background: radial-gradient(
     circle at 42% 45%,
@@ -56,8 +56,8 @@ body {
     var(--secondary-color) 38%,
     transparent 70%
   );
-  filter: blur(80px);
-  opacity: 0.38;
+  filter: blur(84px);
+  opacity: 0.4;
   transition: opacity 0.6s ease;
   pointer-events: none;
 }
@@ -67,31 +67,33 @@ body {
   opacity: 0.16;
 }
 
-.workspace {
+/* Center ASCII Masterpiece Frame */
+.ascii-frame {
   position: relative;
   z-index: 1;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 20px;
-  max-width: 100%;
-  max-height: 100%;
-}
-
-.media-row {
-  display: flex;
-  align-items: stretch;
-  gap: 12px;
-}
-
-.frame {
+  width: var(--ascii-size);
   display: flex;
   flex-direction: column;
-  width: max-content;
-  max-width: min(55vw, 680px);
   background: var(--panel);
   border: 1px solid var(--border);
   backdrop-filter: blur(10px);
+}
+
+.ascii-mount {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background: #040406;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+}
+
+.ascii-placeholder {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: lowercase;
+  color: var(--text-dim);
 }
 
 .bar {
@@ -99,7 +101,7 @@ body {
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 9px 12px;
+  padding: 10px 14px;
   font-size: 11px;
   letter-spacing: 0.04em;
 }
@@ -132,58 +134,8 @@ body {
   opacity: 0.35;
 }
 
-.cover-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--surface);
-  overflow: hidden;
-}
-
-.cover-wrap[data-has-cover="false"] {
-  min-width: 260px;
-  min-height: 260px;
-}
-
-/* Native pixel size and native aspect ratio: never upscales blurry thumbnails, only caps huge images */
-.cover {
-  display: block;
-  width: auto;
-  height: auto;
-  max-width: min(50vw, 640px);
-  max-height: 62vh;
-  object-fit: contain;
-  transition: opacity 0.4s ease, filter 0.4s ease;
-}
-
-.cover-wrap[data-has-cover="false"] .cover {
-  display: none;
-}
-
-.stage[data-state="paused"] .cover {
-  opacity: 0.5;
-  filter: saturate(0.55);
-}
-
-.cover-empty {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  place-items: center;
-  font-size: 11px;
-  color: var(--text-dim);
-  opacity: 0;
-  pointer-events: none;
-}
-
-.cover-wrap[data-has-cover="false"] .cover-empty {
-  opacity: 1;
-}
-
 .track {
   min-width: 0;
-  max-width: 340px;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -212,39 +164,105 @@ body {
   white-space: nowrap;
 }
 
-/* Vertical ColorThief swatches beside the cover */
-.palette-panel {
-  display: flex;
-  flex-direction: column;
-  width: 132px;
+/* Right-side testing dock (base image + ColorThief vertical swatches + API inspector) */
+.debug-dock {
+  position: fixed;
+  top: 16px;
+  right: 16px;
+  bottom: 16px;
+  width: 356px;
+  z-index: 2;
+  overflow-y: auto;
   background: var(--panel);
   border: 1px solid var(--border);
   backdrop-filter: blur(10px);
-  padding: 10px;
-  gap: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.dock-preview {
+  display: grid;
+  grid-template-columns: 1fr 112px;
+  gap: 10px;
+  align-items: start;
+}
+
+.dock-cover-col,
+.dock-palette-col {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.cover-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  min-height: 160px;
+  overflow: hidden;
+}
+
+/* Preserves native aspect ratio and never upscales small thumbnails */
+.cover {
+  display: block;
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 220px;
+  object-fit: contain;
+  transition: opacity 0.35s ease, filter 0.35s ease;
+}
+
+.cover-wrap[data-has-cover="false"] .cover {
+  display: none;
+}
+
+.stage[data-state="paused"] .cover {
+  opacity: 0.5;
+  filter: saturate(0.55);
+}
+
+.cover-empty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10px;
+  color: var(--text-dim);
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cover-wrap[data-has-cover="false"] .cover-empty {
+  opacity: 1;
 }
 
 .palette-strip {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  flex: 1;
+  gap: 5px;
 }
 
 .palette-empty {
-  font-size: 11px;
+  font-size: 10px;
   color: var(--text-dim);
 }
 
 .swatch-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
 }
 
 .swatch-chip {
-  width: 18px;
-  height: 18px;
+  width: 14px;
+  height: 14px;
   flex-shrink: 0;
   border: 1px solid rgba(255, 255, 255, 0.22);
 }
@@ -256,27 +274,17 @@ body {
   white-space: nowrap;
 }
 
-/* Full API data inspector */
-.inspector {
-  width: 360px;
-  max-height: 82vh;
-  overflow-y: auto;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  backdrop-filter: blur(10px);
-  padding: 12px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-
 .inspector-group {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
 }
 
 .panel-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 10px;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -287,10 +295,10 @@ body {
 
 .kv {
   display: grid;
-  grid-template-columns: 116px 1fr;
-  gap: 3px 10px;
+  grid-template-columns: 108px 1fr;
+  gap: 3px 8px;
   font-size: 11px;
-  line-height: 1.45;
+  line-height: 1.4;
 }
 
 .kv dt {
