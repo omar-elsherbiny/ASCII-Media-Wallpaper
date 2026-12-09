@@ -643,33 +643,48 @@ void main() {
   }
 
   // src/controls.ts
-  var SLIDERS = ["cellSize", "contrast", "blackFloor", "saturation", "sharpen"];
-  var DECIMALS = {
-    cellSize: 0,
-    contrast: 2,
-    blackFloor: 2,
-    saturation: 2,
-    sharpen: 2
-  };
+  var PCT_KEYS = ["contrast", "blackFloor", "saturation", "sharpen"];
   function bindAsciiControls(renderer, initial) {
-    for (const key of SLIDERS) {
-      const input = requireEl(`#ctl-${key}`);
-      const output = requireEl(`#ctl-${key}-val`);
-      input.value = String(initial[key]);
-      output.textContent = initial[key].toFixed(DECIMALS[key]);
-      input.addEventListener("input", () => {
-        const value = Number(input.value);
-        output.textContent = value.toFixed(DECIMALS[key]);
-        const patch = {};
-        patch[key] = value;
-        renderer.updateSettings(patch);
-      });
+    const current = { ...initial };
+    const readouts = {
+      colorMode: requireEl("#ctl-colorMode-val"),
+      cellSize: requireEl("#ctl-cellSize-val"),
+      contrast: requireEl("#ctl-contrast-val"),
+      blackFloor: requireEl("#ctl-blackFloor-val"),
+      saturation: requireEl("#ctl-saturation-val"),
+      sharpen: requireEl("#ctl-sharpen-val")
+    };
+    function syncReadouts() {
+      readouts.colorMode.textContent = current.colorMode;
+      readouts.cellSize.textContent = String(current.cellSize);
+      readouts.contrast.textContent = current.contrast.toFixed(2);
+      readouts.blackFloor.textContent = current.blackFloor.toFixed(2);
+      readouts.saturation.textContent = current.saturation.toFixed(2);
+      readouts.sharpen.textContent = current.sharpen.toFixed(2);
     }
-    const mode = requireEl("#ctl-colorMode");
-    mode.value = initial.colorMode;
-    mode.addEventListener("change", () => {
-      renderer.updateSettings({ colorMode: mode.value });
-    });
+    syncReadouts();
+    window.wallpaperPropertyListener = {
+      applyUserProperties(props) {
+        const patch = {};
+        const mode = props.colorMode?.value;
+        if (mode === "rgb" || mode === "palette" || mode === "duotone") {
+          patch.colorMode = mode;
+        }
+        const cell = Number(props.cellSize?.value);
+        if (Number.isFinite(cell) && cell >= 5 && cell <= 20) {
+          patch.cellSize = Math.round(cell);
+        }
+        for (const key of PCT_KEYS) {
+          const raw = Number(props[key]?.value);
+          if (Number.isFinite(raw)) patch[key] = raw / 100;
+        }
+        if (Object.keys(patch).length > 0) {
+          Object.assign(current, patch);
+          syncReadouts();
+          renderer.updateSettings(patch);
+        }
+      }
+    };
   }
 
   // src/ui.ts

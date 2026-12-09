@@ -37,42 +37,17 @@
     <aside class="debug-dock" aria-label="Media inspector">
       <div class="inspector-group">
         <div class="panel-heading">
-          <span>ascii controls</span>
+          <span>ascii settings</span>
           <span id="ctl-grid" class="mono-dim">—</span>
         </div>
-        <div class="ctl-row">
-          <label for="ctl-colorMode">color</label>
-          <select id="ctl-colorMode">
-            <option value="rgb">True RGB</option>
-            <option value="palette">ColorThief palette</option>
-            <option value="duotone">ColorThief duotone</option>
-          </select>
-        </div>
-        <div class="ctl-row">
-          <label for="ctl-cellSize">cell size</label>
-          <input id="ctl-cellSize" type="range" min="5" max="20" step="1" />
-          <output id="ctl-cellSize-val"></output>
-        </div>
-        <div class="ctl-row">
-          <label for="ctl-contrast">contrast</label>
-          <input id="ctl-contrast" type="range" min="0.6" max="2.5" step="0.05" />
-          <output id="ctl-contrast-val"></output>
-        </div>
-        <div class="ctl-row">
-          <label for="ctl-blackFloor">black floor</label>
-          <input id="ctl-blackFloor" type="range" min="0" max="0.4" step="0.01" />
-          <output id="ctl-blackFloor-val"></output>
-        </div>
-        <div class="ctl-row">
-          <label for="ctl-saturation">saturation</label>
-          <input id="ctl-saturation" type="range" min="0" max="2.5" step="0.05" />
-          <output id="ctl-saturation-val"></output>
-        </div>
-        <div class="ctl-row">
-          <label for="ctl-sharpen">sharpen</label>
-          <input id="ctl-sharpen" type="range" min="0" max="1.5" step="0.05" />
-          <output id="ctl-sharpen-val"></output>
-        </div>
+        <dl class="kv">
+          <dt>colorMode</dt><dd id="ctl-colorMode-val">rgb</dd>
+          <dt>cellSize</dt><dd id="ctl-cellSize-val">10</dd>
+          <dt>contrast</dt><dd id="ctl-contrast-val">1.25</dd>
+          <dt>blackFloor</dt><dd id="ctl-blackFloor-val">0.07</dd>
+          <dt>saturation</dt><dd id="ctl-saturation-val">1.35</dd>
+          <dt>sharpen</dt><dd id="ctl-sharpen-val">0.45</dd>
+        </dl>
       </div>
 
       <div class="dock-preview">

@@ -2,37 +2,54 @@ import type { AsciiColorMode, AsciiSettings } from './ascii/config';
 import type { AsciiRenderer } from './ascii/renderer';
 import { requireEl } from './dom';
 
-// Each slider id is `ctl-<key>` with a readout `ctl-<key>-val`. Ranges live in index.html.
-const SLIDERS = ['cellSize', 'contrast', 'blackFloor', 'saturation', 'sharpen'] as const;
-
-const DECIMALS: Record<(typeof SLIDERS)[number], number> = {
-  cellSize: 0,
-  contrast: 2,
-  blackFloor: 2,
-  saturation: 2,
-  sharpen: 2,
-};
+const PCT_KEYS = ['contrast', 'blackFloor', 'saturation', 'sharpen'] as const;
 
 export function bindAsciiControls(renderer: AsciiRenderer, initial: AsciiSettings): void {
-  for (const key of SLIDERS) {
-    const input = requireEl<HTMLInputElement>(`#ctl-${key}`);
-    const output = requireEl<HTMLElement>(`#ctl-${key}-val`);
+  const current: AsciiSettings = { ...initial };
+  const readouts = {
+    colorMode: requireEl<HTMLElement>('#ctl-colorMode-val'),
+    cellSize: requireEl<HTMLElement>('#ctl-cellSize-val'),
+    contrast: requireEl<HTMLElement>('#ctl-contrast-val'),
+    blackFloor: requireEl<HTMLElement>('#ctl-blackFloor-val'),
+    saturation: requireEl<HTMLElement>('#ctl-saturation-val'),
+    sharpen: requireEl<HTMLElement>('#ctl-sharpen-val'),
+  };
 
-    input.value = String(initial[key]);
-    output.textContent = initial[key].toFixed(DECIMALS[key]);
-
-    input.addEventListener('input', () => {
-      const value = Number(input.value);
-      output.textContent = value.toFixed(DECIMALS[key]);
-      const patch: Partial<AsciiSettings> = {};
-      patch[key] = value;
-      renderer.updateSettings(patch);
-    });
+  function syncReadouts(): void {
+    readouts.colorMode.textContent = current.colorMode;
+    readouts.cellSize.textContent = String(current.cellSize);
+    readouts.contrast.textContent = current.contrast.toFixed(2);
+    readouts.blackFloor.textContent = current.blackFloor.toFixed(2);
+    readouts.saturation.textContent = current.saturation.toFixed(2);
+    readouts.sharpen.textContent = current.sharpen.toFixed(2);
   }
 
-  const mode = requireEl<HTMLSelectElement>('#ctl-colorMode');
-  mode.value = initial.colorMode;
-  mode.addEventListener('change', () => {
-    renderer.updateSettings({ colorMode: mode.value as AsciiColorMode });
-  });
+  syncReadouts();
+
+  window.wallpaperPropertyListener = {
+    applyUserProperties(props) {
+      const patch: Partial<AsciiSettings> = {};
+
+      const mode = props.colorMode?.value;
+      if (mode === 'rgb' || mode === 'palette' || mode === 'duotone') {
+        patch.colorMode = mode as AsciiColorMode;
+      }
+
+      const cell = Number(props.cellSize?.value);
+      if (Number.isFinite(cell) && cell >= 5 && cell <= 20) {
+        patch.cellSize = Math.round(cell);
+      }
+
+      for (const key of PCT_KEYS) {
+        const raw = Number(props[key]?.value);
+        if (Number.isFinite(raw)) patch[key] = raw / 100;
+      }
+
+      if (Object.keys(patch).length > 0) {
+        Object.assign(current, patch);
+        syncReadouts();
+        renderer.updateSettings(patch);
+      }
+    },
+  };
 }

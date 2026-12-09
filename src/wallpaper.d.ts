@@ -54,5 +54,8 @@ declare global {
     wallpaperRegisterMediaTimelineListener?: (
       cb: (event: WallpaperMediaTimelineEvent) => void
     ) => void;
+    wallpaperPropertyListener?: {
+      applyUserProperties?: (properties: Record<string, { value?: unknown }>) => void;
+    };
   }
 }
