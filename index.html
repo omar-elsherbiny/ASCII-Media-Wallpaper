@@ -3,42 +3,106 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ASCII Media</title>
+  <title>ASCII Media — Inspector</title>
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
   <main id="stage" class="stage" data-state="stopped" data-enabled="true">
     <div class="ambient-glow" aria-hidden="true"></div>
 
-    <section class="frame" aria-label="Now playing">
-      <header class="bar bar--top">
-        <span class="status">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="playback-state">stopped</span>
-        </span>
-        <span id="progress-pct" class="mono-dim">t --.--%</span>
-      </header>
+    <div class="workspace">
+      <div class="media-row">
+        <section class="frame" aria-label="Now playing">
+          <header class="bar bar--top">
+            <span class="status">
+              <span class="status-dot" aria-hidden="true"></span>
+              <span id="playback-state">stopped</span>
+            </span>
+            <span class="mono-dim">
+              <span id="cover-res">—</span> · <span id="progress-pct">t --.--%</span>
+            </span>
+          </header>
 
-      <div class="cover-wrap" data-has-cover="false">
-        <img id="cover" class="cover" alt="" />
-        <div class="cover-empty">no artwork</div>
+          <div class="cover-wrap" data-has-cover="false">
+            <img id="cover" class="cover" alt="" />
+            <div class="cover-empty">no artwork</div>
+          </div>
+
+          <footer class="bar bar--bottom">
+            <div class="track">
+              <div id="track-title" class="track-title">—</div>
+              <div id="track-artist" class="track-artist">—</div>
+            </div>
+            <span id="timeline-clock" class="mono-dim">--:-- / --:--</span>
+          </footer>
+        </section>
+
+        <aside class="palette-panel" aria-label="ColorThief palette">
+          <div class="panel-heading">ColorThief</div>
+          <div id="colorthief-palette" class="palette-strip"></div>
+        </aside>
       </div>
 
-      <footer class="bar bar--bottom">
-        <div class="track">
-          <div id="track-title" class="track-title">—</div>
-          <div id="track-artist" class="track-artist">—</div>
-          <div id="track-album" class="track-album"></div>
+      <aside class="inspector" aria-label="Live API data">
+        <div class="inspector-group">
+          <div class="panel-heading">mediaStatus (API)</div>
+          <dl class="kv">
+            <dt>enabled</dt><dd id="dbg-enabled">—</dd>
+          </dl>
         </div>
-        <div class="meta mono-dim">
-          <span id="timeline-clock">--:-- / --:--</span>
-          <span id="content-type"></span>
+
+        <div class="inspector-group">
+          <div class="panel-heading">mediaPlayback (API)</div>
+          <dl class="kv">
+            <dt>state</dt><dd id="dbg-playback">—</dd>
+          </dl>
         </div>
-      </footer>
-    </section>
+
+        <div class="inspector-group">
+          <div class="panel-heading">mediaProperties (API)</div>
+          <dl class="kv">
+            <dt>title</dt><dd id="dbg-title">—</dd>
+            <dt>artist</dt><dd id="dbg-artist">—</dd>
+            <dt>subTitle</dt><dd id="dbg-subtitle">—</dd>
+            <dt>albumTitle</dt><dd id="dbg-album-title">—</dd>
+            <dt>albumArtist</dt><dd id="dbg-album-artist">—</dd>
+            <dt>genres</dt><dd id="dbg-genres">—</dd>
+            <dt>contentType</dt><dd id="dbg-content-type">—</dd>
+          </dl>
+        </div>
+
+        <div class="inspector-group">
+          <div class="panel-heading">mediaThumbnail (API)</div>
+          <dl class="kv">
+            <dt>thumbnail</dt><dd id="dbg-thumb-info">—</dd>
+            <dt>primaryColor</dt><dd id="dbg-primary" class="color-val">—</dd>
+            <dt>secondaryColor</dt><dd id="dbg-secondary" class="color-val">—</dd>
+            <dt>tertiaryColor</dt><dd id="dbg-tertiary" class="color-val">—</dd>
+            <dt>textColor</dt><dd id="dbg-text" class="color-val">—</dd>
+            <dt>highContrast</dt><dd id="dbg-high-contrast" class="color-val">—</dd>
+          </dl>
+        </div>
+
+        <div class="inspector-group">
+          <div class="panel-heading">mediaTimeline (API)</div>
+          <dl class="kv">
+            <dt>progress</dt><dd id="dbg-timeline">—</dd>
+          </dl>
+        </div>
+
+        <div class="inspector-group">
+          <div class="panel-heading">local (Browser + ColorThief)</div>
+          <dl class="kv">
+            <dt>nativeRes</dt><dd id="dbg-local-res">—</dd>
+            <dt>dominant</dt><dd id="dbg-local-dominant" class="color-val">—</dd>
+          </dl>
+        </div>
+      </aside>
+    </div>
   </main>
 
-  <!-- Register Wallpaper Engine listeners synchronously at script load -->
+  <!-- Load ColorThief synchronously before app.js so listeners register on initial load -->
+  <script src="color-thief.min.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

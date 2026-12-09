@@ -1,12 +1,12 @@
 :root {
   --bg: #070709;
   --surface: #0c0c10;
+  --panel: rgba(10, 10, 14, 0.82);
   --border: rgba(255, 255, 255, 0.14);
   --text: rgba(255, 255, 255, 0.92);
   --text-dim: rgba(255, 255, 255, 0.48);
   --primary-color: #3a4a6b;
   --secondary-color: #1f2433;
-  --frame-size: min(56vh, 72vw, 520px);
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
 }
 
@@ -35,21 +35,20 @@ body {
   height: 100%;
   display: grid;
   place-items: center;
-  opacity: 1;
-  transition: opacity 0.6s ease;
+  padding: 28px;
+  transition: opacity 0.45s ease;
 }
 
-/* Fade cleanly to pure dark when stopped or when Media Integration is off */
+/* shortcut: keep visible while inspecting API data; restore opacity: 0 on stopped for final build */
 .stage[data-state="stopped"],
 .stage[data-enabled="false"] {
-  opacity: 0;
-  pointer-events: none;
+  opacity: 0.72;
 }
 
 .ambient-glow {
   position: absolute;
-  width: calc(var(--frame-size) * 1.75);
-  height: calc(var(--frame-size) * 1.75);
+  width: min(70vw, 720px);
+  height: min(70vw, 720px);
   border-radius: 50%;
   background: radial-gradient(
     circle at 42% 45%,
@@ -57,21 +56,40 @@ body {
     var(--secondary-color) 38%,
     transparent 70%
   );
-  filter: blur(72px);
-  opacity: 0.42;
-  transition: opacity 0.6s ease, transform 0.8s ease;
+  filter: blur(80px);
+  opacity: 0.38;
+  transition: opacity 0.6s ease;
   pointer-events: none;
 }
 
-.stage[data-state="paused"] .ambient-glow {
-  opacity: 0.18;
+.stage[data-state="paused"] .ambient-glow,
+.stage[data-state="stopped"] .ambient-glow {
+  opacity: 0.16;
+}
+
+.workspace {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 20px;
+  max-width: 100%;
+  max-height: 100%;
+}
+
+.media-row {
+  display: flex;
+  align-items: stretch;
+  gap: 12px;
 }
 
 .frame {
-  position: relative;
-  z-index: 1;
-  width: var(--frame-size);
-  background: rgba(10, 10, 14, 0.78);
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  max-width: min(55vw, 680px);
+  background: var(--panel);
   border: 1px solid var(--border);
   backdrop-filter: blur(10px);
 }
@@ -80,9 +98,9 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
-  padding: 10px 14px;
-  font-size: 12px;
+  gap: 16px;
+  padding: 9px 12px;
+  font-size: 11px;
   letter-spacing: 0.04em;
 }
 
@@ -92,13 +110,12 @@ body {
 
 .bar--bottom {
   border-top: 1px solid var(--border);
-  align-items: flex-end;
 }
 
 .status {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
+  gap: 7px;
   text-transform: lowercase;
 }
 
@@ -110,33 +127,42 @@ body {
   transition: opacity 0.3s ease;
 }
 
-.stage[data-state="paused"] .status-dot {
+.stage[data-state="paused"] .status-dot,
+.stage[data-state="stopped"] .status-dot {
   opacity: 0.35;
 }
 
 .cover-wrap {
   position: relative;
-  width: 100%;
-  aspect-ratio: 1 / 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   background: var(--surface);
   overflow: hidden;
 }
 
+.cover-wrap[data-has-cover="false"] {
+  min-width: 260px;
+  min-height: 260px;
+}
+
+/* Native pixel size and native aspect ratio: never upscales blurry thumbnails, only caps huge images */
 .cover {
   display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  opacity: 1;
-  transition: opacity 0.45s ease, filter 0.45s ease;
+  width: auto;
+  height: auto;
+  max-width: min(50vw, 640px);
+  max-height: 62vh;
+  object-fit: contain;
+  transition: opacity 0.4s ease, filter 0.4s ease;
 }
 
 .cover-wrap[data-has-cover="false"] .cover {
-  opacity: 0;
+  display: none;
 }
 
 .stage[data-state="paused"] .cover {
-  opacity: 0.45;
+  opacity: 0.5;
   filter: saturate(0.55);
 }
 
@@ -145,11 +171,10 @@ body {
   inset: 0;
   display: grid;
   place-items: center;
-  font-size: 12px;
+  font-size: 11px;
   color: var(--text-dim);
   opacity: 0;
   pointer-events: none;
-  transition: opacity 0.3s ease;
 }
 
 .cover-wrap[data-has-cover="false"] .cover-empty {
@@ -158,50 +183,143 @@ body {
 
 .track {
   min-width: 0;
+  max-width: 340px;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
 .track-title,
-.track-artist,
-.track-album {
+.track-artist {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
 .track-title {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--text);
 }
 
 .track-artist {
-  font-size: 12px;
-  color: var(--text-dim);
-}
-
-.track-album {
   font-size: 11px;
   color: var(--text-dim);
-  opacity: 0.72;
-}
-
-.track-album:empty,
-.meta span:empty {
-  display: none;
-}
-
-.meta {
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 3px;
-  font-size: 11px;
 }
 
 .mono-dim {
   color: var(--text-dim);
   font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Vertical ColorThief swatches beside the cover */
+.palette-panel {
+  display: flex;
+  flex-direction: column;
+  width: 132px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+  padding: 10px;
+  gap: 8px;
+}
+
+.palette-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}
+
+.palette-empty {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.swatch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.swatch-chip {
+  width: 18px;
+  height: 18px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+}
+
+.swatch-label {
+  font-size: 10px;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Full API data inspector */
+.inspector {
+  width: 360px;
+  max-height: 82vh;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  backdrop-filter: blur(10px);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.inspector-group {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.panel-heading {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 4px;
+}
+
+.kv {
+  display: grid;
+  grid-template-columns: 116px 1fr;
+  gap: 3px 10px;
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.kv dt {
+  color: var(--text-dim);
+}
+
+.kv dd {
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.color-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.color-val::before {
+  content: "";
+  width: 10px;
+  height: 10px;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: var(--swatch, transparent);
+}
+
+.color-val[data-has-color="false"]::before {
+  opacity: 0.2;
 }

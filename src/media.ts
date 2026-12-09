@@ -1,10 +1,4 @@
-import {
-  DEFAULT_COLORS,
-  getLivePosition,
-  MediaState,
-  PlaybackState,
-  safeColor,
-} from './state';
+import { getLivePosition, MediaState, PlaybackState } from './state';
 import type {
   WallpaperMediaPlaybackEvent,
   WallpaperMediaPropertiesEvent,
@@ -21,45 +15,70 @@ function mapPlaybackState(rawState: number | undefined): PlaybackState {
   return 'stopped';
 }
 
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
 // Wallpaper Engine requires synchronous listener registration during initial page load.
 export function registerMediaListeners(
   state: MediaState,
   onChange: () => void
 ): void {
   function onStatus(event: WallpaperMediaStatusEvent): void {
-    state.enabled = Boolean(event?.enabled);
+    state.status.enabled = Boolean(event?.enabled);
     onChange();
   }
 
   function onProperties(event: WallpaperMediaPropertiesEvent): void {
     if (!event) return;
-    state.title = event.title || '';
-    state.artist = event.artist || event.albumArtist || '';
-    state.album = event.albumTitle || event.subTitle || '';
-    state.contentType = event.contentType || '';
+    state.properties.title = asString(event.title);
+    state.properties.artist = asString(event.artist);
+    state.properties.subTitle = asString(event.subTitle);
+    state.properties.albumTitle = asString(event.albumTitle);
+    state.properties.albumArtist = asString(event.albumArtist);
+    state.properties.genres = asString(event.genres);
+    state.properties.contentType = asString(event.contentType);
     onChange();
   }
 
   function onPlayback(event: WallpaperMediaPlaybackEvent): void {
-    const next = mapPlaybackState(event?.state);
+    const raw = typeof event?.state === 'number' ? event.state : null;
+    const next = mapPlaybackState(raw ?? undefined);
     const now = performance.now();
+
     // Freeze position on pause and anchor clock on resume so playback never jumps.
-    if (state.playback === 'playing' && next === 'paused' && state.duration > 0) {
-      state.position = getLivePosition(state, now);
-      state.timelineUpdatedAt = now;
-    } else if (state.playback !== 'playing' && next === 'playing') {
-      state.timelineUpdatedAt = now;
+    if (
+      state.playback.state === 'playing' &&
+      next === 'paused' &&
+      state.timeline.duration > 0
+    ) {
+      state.timeline.position = getLivePosition(state, now);
+      state.timeline.updatedAt = now;
+    } else if (state.playback.state !== 'playing' && next === 'playing') {
+      state.timeline.updatedAt = now;
     }
-    state.playback = next;
+
+    state.playback.rawState = raw;
+    state.playback.state = next;
     onChange();
   }
 
   function onThumbnail(event: WallpaperMediaThumbnailEvent): void {
     if (!event) return;
     // Wallpaper Engine sends "" when a track has no artwork.
-    state.thumbnail = typeof event.thumbnail === 'string' ? event.thumbnail : '';
-    state.primaryColor = safeColor(event.primaryColor, DEFAULT_COLORS.primary);
-    state.secondaryColor = safeColor(event.secondaryColor, DEFAULT_COLORS.secondary);
+    state.thumbnail.src = asString(event.thumbnail);
+    state.thumbnail.primaryColor = asString(event.primaryColor);
+    state.thumbnail.secondaryColor = asString(event.secondaryColor);
+    state.thumbnail.tertiaryColor = asString(event.tertiaryColor);
+    state.thumbnail.textColor = asString(event.textColor);
+    state.thumbnail.highContrastColor = asString(event.highContrastColor);
+
+    if (!state.thumbnail.src) {
+      state.local.naturalWidth = 0;
+      state.local.naturalHeight = 0;
+      state.local.colorThiefDominant = null;
+      state.local.colorThiefPalette = [];
+    }
     onChange();
   }
 
@@ -67,9 +86,9 @@ export function registerMediaListeners(
     if (!event) return;
     const duration = Number(event.duration);
     const position = Number(event.position);
-    state.duration = Number.isFinite(duration) && duration > 0 ? duration : 0;
-    state.position = Number.isFinite(position) && position >= 0 ? position : 0;
-    state.timelineUpdatedAt = performance.now();
+    state.timeline.duration = Number.isFinite(duration) && duration > 0 ? duration : 0;
+    state.timeline.position = Number.isFinite(position) && position >= 0 ? position : 0;
+    state.timeline.updatedAt = performance.now();
     onChange();
   }
 
