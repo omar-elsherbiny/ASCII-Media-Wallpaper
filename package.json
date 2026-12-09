@@ -1,0 +1,13 @@
+{
+  "name": "ascii-media-wallpaper",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc --noEmit && esbuild src/main.ts --bundle --format=iife --target=es2020 --outfile=app.js",
+    "watch": "esbuild src/main.ts --bundle --format=iife --target=es2020 --outfile=app.js --watch"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.8.0"
+  }
+}

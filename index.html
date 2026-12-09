@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ASCII Media</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <main id="stage" class="stage" data-state="stopped" data-enabled="true">
+    <div class="ambient-glow" aria-hidden="true"></div>
+
+    <section class="frame" aria-label="Now playing">
+      <header class="bar bar--top">
+        <span class="status">
+          <span class="status-dot" aria-hidden="true"></span>
+          <span id="playback-state">stopped</span>
+        </span>
+        <span id="progress-pct" class="mono-dim">t --.--%</span>
+      </header>
+
+      <div class="cover-wrap" data-has-cover="false">
+        <img id="cover" class="cover" alt="" />
+        <div class="cover-empty">no artwork</div>
+      </div>
+
+      <footer class="bar bar--bottom">
+        <div class="track">
+          <div id="track-title" class="track-title">—</div>
+          <div id="track-artist" class="track-artist">—</div>
+          <div id="track-album" class="track-album"></div>
+        </div>
+        <div class="meta mono-dim">
+          <span id="timeline-clock">--:-- / --:--</span>
+          <span id="content-type"></span>
+        </div>
+      </footer>
+    </section>
+  </main>
+
+  <!-- Register Wallpaper Engine listeners synchronously at script load -->
+  <script src="app.js"></script>
+</body>
+</html>
