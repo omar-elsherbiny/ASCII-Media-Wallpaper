@@ -5,3 +5,5 @@ shaders/
 materials/
 models/
 scripts/
+.test-out.js
+.harness.html

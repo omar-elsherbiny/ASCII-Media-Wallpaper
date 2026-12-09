@@ -71,7 +71,7 @@ body {
 .ascii-frame {
   position: relative;
   z-index: 1;
-  width: var(--ascii-size);
+  width: max-content;
   display: flex;
   flex-direction: column;
   background: var(--panel);
@@ -81,12 +81,35 @@ body {
 
 .ascii-mount {
   position: relative;
-  width: 100%;
-  aspect-ratio: 1 / 1;
-  background: #040406;
+  background: #040406; /* keep in sync with BACKGROUND_RGB in src/ascii/config.ts */
   display: grid;
   place-items: center;
   overflow: hidden;
+}
+
+/* The canvas sets its own size (whole physical-pixel cells). Empty state is a fixed square. */
+.ascii-mount[data-has-image="false"] {
+  width: 320px;
+  height: 320px;
+}
+
+.ascii-canvas {
+  display: block;
+}
+
+.ascii-mount[data-has-image="false"] .ascii-canvas,
+.ascii-mount[data-has-image="true"] .ascii-placeholder {
+  display: none;
+}
+
+/* Shown when WebGL2 or the shaders fail. Details are in the console. */
+.ascii-mount[data-status="unavailable"] .ascii-placeholder {
+  font-size: 0;
+}
+
+.ascii-mount[data-status="unavailable"] .ascii-placeholder::after {
+  content: "ascii renderer unavailable (see console)";
+  font-size: 11px;
 }
 
 .ascii-placeholder {
@@ -135,6 +158,9 @@ body {
 }
 
 .track {
+  /* width: 0 + flex-grow keeps long titles from widening the frame past the canvas */
+  flex: 1 1 auto;
+  width: 0;
   min-width: 0;
   display: flex;
   flex-direction: column;
@@ -291,6 +317,37 @@ body {
   color: var(--text-dim);
   border-bottom: 1px solid var(--border);
   padding-bottom: 4px;
+}
+
+.ctl-row {
+  display: grid;
+  grid-template-columns: 76px 1fr 40px;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+}
+
+.ctl-row label {
+  color: var(--text-dim);
+}
+
+.ctl-row output {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.ctl-row input[type="range"] {
+  width: 100%;
+  accent-color: var(--primary-color);
+}
+
+.ctl-row select {
+  grid-column: 2 / 4;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--border);
+  font: inherit;
+  padding: 3px 6px;
 }
 
 .kv {

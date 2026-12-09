@@ -1,3 +1,7 @@
+import { DEFAULT_ASCII_SETTINGS } from './ascii/config';
+import { createAsciiRenderer } from './ascii/renderer';
+import { bindAsciiControls } from './controls';
+import { requireEl } from './dom';
 import {
   FALLBACK_GLOW_COLORS,
   formatTime,
@@ -7,11 +11,10 @@ import {
   safeColor,
 } from './state';
 
-function requireEl<T extends Element>(selector: string): T {
-  const el = document.querySelector<T>(selector);
-  if (!el) throw new Error(`Missing DOM element: ${selector}`);
-  return el;
-}
+// Space the ASCII frame must leave free. The side dock is mirrored on the left to keep it centered.
+const DOCK_RESERVED_PX = 392;
+// Header bar, footer bar, borders, and breathing room above and below the frame.
+const FRAME_CHROME_PX = 140;
 
 function displayValue(value: string | number | boolean | null): string {
   if (value === null || value === '') return '—';
@@ -55,6 +58,21 @@ export function createUI(): UI {
     localRes: requireEl<HTMLElement>('#dbg-local-res'),
     localDominant: requireEl<HTMLElement>('#dbg-local-dominant'),
   };
+
+  const gridReadout = requireEl<HTMLElement>('#ctl-grid');
+  const ascii = createAsciiRenderer(requireEl<HTMLElement>('#ascii-mount'), {
+    getMaxBox: () => ({
+      width: Math.max(320, window.innerWidth - 2 * DOCK_RESERVED_PX),
+      height: Math.max(240, window.innerHeight - FRAME_CHROME_PX),
+    }),
+    onGridChange: (grid) => {
+      gridReadout.textContent = grid
+        ? `${grid.cols}×${grid.rows} (${(grid.cols * grid.rows).toLocaleString()})`
+        : '—';
+    },
+  });
+  bindAsciiControls(ascii, DEFAULT_ASCII_SETTINGS);
+  window.addEventListener('resize', () => ascii.resize());
 
   const colorThief = typeof ColorThief === 'function' ? new ColorThief() : null;
   let activeState: MediaState | null = null;
@@ -125,6 +143,8 @@ export function createUI(): UI {
       }
     }
 
+    ascii.setPalette(state.local.colorThiefDominant, state.local.colorThiefPalette);
+    ascii.setImage(cover);
     render(state);
   }
 
@@ -211,6 +231,7 @@ export function createUI(): UI {
         }
       } else {
         cover.removeAttribute('src');
+        ascii.clear();
       }
     }
 

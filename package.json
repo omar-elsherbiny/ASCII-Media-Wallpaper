@@ -3,6 +3,7 @@
   "private": true,
   "scripts": {
     "typecheck": "tsc --noEmit",
+    "test": "esbuild test/ascii.test.ts --bundle --platform=node --outfile=.test-out.js && node .test-out.js",
     "build": "tsc --noEmit && esbuild src/main.ts --bundle --format=iife --target=es2020 --outfile=app.js",
     "watch": "esbuild src/main.ts --bundle --format=iife --target=es2020 --outfile=app.js --watch"
   },

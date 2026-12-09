@@ -140,12 +140,541 @@
     window.wallpaperRegisterMediaTimelineListener?.(onTimeline);
   }
 
-  // src/ui.ts
+  // src/ascii/config.ts
+  var DEFAULT_ASCII_SETTINGS = {
+    cellSize: 10,
+    contrast: 1.25,
+    blackFloor: 0.07,
+    saturation: 1.35,
+    sharpen: 0.45,
+    colorMode: "rgb"
+  };
+  var COLOR_MODE_INDEX = {
+    rgb: 0,
+    palette: 1,
+    duotone: 2
+  };
+  var BACKGROUND_RGB = [4 / 255, 4 / 255, 6 / 255];
+  var MAX_PALETTE = 8;
+  var RAMP_LEVELS = 20;
+  var GLYPH_CANDIDATES = " .'`^\",:;Il!i><~+_-?][}{1)(|/\\tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+  var FONT_STACK = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+
+  // src/ascii/math.ts
+  function pickEvenRamp(glyphs, levels) {
+    const sorted = [...glyphs].sort((a, b) => a.ink - b.ink);
+    if (sorted.length <= levels) return sorted;
+    const lo = sorted[0].ink;
+    const hi = sorted[sorted.length - 1].ink;
+    const steps = Math.max(1, levels - 1);
+    const used = /* @__PURE__ */ new Set();
+    const picked = [];
+    for (let i = 0; i < levels; i++) {
+      const target = lo + (hi - lo) * i / steps;
+      let best = -1;
+      let bestDist = Infinity;
+      sorted.forEach((glyph, idx) => {
+        if (used.has(idx)) return;
+        const dist = Math.abs(glyph.ink - target);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = idx;
+        }
+      });
+      used.add(best);
+      picked.push(sorted[best]);
+    }
+    return picked.sort((a, b) => a.ink - b.ink);
+  }
+  function computeGrid(imageW, imageH, cellW, cellH, maxW, maxH) {
+    const aspect = imageW > 0 && imageH > 0 ? imageW / imageH : 1;
+    const maxCols = Math.max(1, Math.floor(maxW / cellW));
+    const maxRows = Math.max(1, Math.floor(maxH / cellH));
+    const cols = Math.max(
+      1,
+      Math.min(maxCols, Math.floor(maxRows * cellH * aspect / cellW))
+    );
+    const rows = Math.min(
+      maxRows,
+      Math.max(1, Math.round(cols * cellW / (aspect * cellH)))
+    );
+    return { cols, rows };
+  }
+  function hexToRgb01(hex) {
+    const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+    if (!match) return null;
+    let digits = match[1];
+    if (digits.length === 3) {
+      digits = digits.split("").map((d) => d + d).join("");
+    }
+    const n = parseInt(digits, 16);
+    return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+  }
+  function buildPalette(dominant, palette, max) {
+    const seen = /* @__PURE__ */ new Set();
+    const out = [];
+    const all = dominant ? [dominant, ...palette] : palette;
+    for (const hex of all) {
+      const key = hex.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      const rgb = hexToRgb01(key);
+      if (!rgb) continue;
+      seen.add(key);
+      out.push(rgb);
+      if (out.length === max) break;
+    }
+    return out;
+  }
+  var luma = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  var brightest = ([r, g, b]) => Math.max(r, g, b);
+  var distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  function pickDuotone(colors) {
+    if (colors.length === 0) {
+      return { dark: [0.2, 0.25, 0.4], light: [1, 1, 1] };
+    }
+    if (colors.length === 1) {
+      const [r, g, b2] = colors[0];
+      return { dark: [r * 0.35, g * 0.35, b2 * 0.35], light: colors[0] };
+    }
+    const visible = colors.filter((c) => brightest(c) >= 0.25);
+    const pool = visible.length >= 2 ? visible : colors;
+    let best = [pool[0], pool[1]];
+    let bestDist = -1;
+    for (let i = 0; i < pool.length; i++) {
+      for (let j = i + 1; j < pool.length; j++) {
+        const d = distance(pool[i], pool[j]);
+        if (d > bestDist) {
+          bestDist = d;
+          best = [pool[i], pool[j]];
+        }
+      }
+    }
+    const [a, b] = best;
+    return luma(a) <= luma(b) ? { dark: a, light: b } : { dark: b, light: a };
+  }
+
+  // src/ascii/atlas.ts
+  function buildAtlas(cellH) {
+    const fontPx = Math.max(4, Math.round(cellH * 0.9));
+    const font = `${fontPx}px ${FONT_STACK}`;
+    const scratch = document.createElement("canvas");
+    const sctx = scratch.getContext("2d", { willReadFrequently: true });
+    if (!sctx) throw new Error("2D canvas is unavailable");
+    sctx.font = font;
+    const cellW = Math.max(2, Math.round(sctx.measureText("M").width));
+    scratch.width = cellW;
+    scratch.height = cellH;
+    const paint = (ch) => {
+      sctx.clearRect(0, 0, cellW, cellH);
+      sctx.font = font;
+      sctx.fillStyle = "#ffffff";
+      sctx.textAlign = "center";
+      sctx.textBaseline = "middle";
+      sctx.fillText(ch, cellW / 2, cellH / 2);
+    };
+    const measured = Array.from(new Set(GLYPH_CANDIDATES)).map((ch) => {
+      paint(ch);
+      const data = sctx.getImageData(0, 0, cellW, cellH).data;
+      let sum = 0;
+      for (let i = 3; i < data.length; i += 4) sum += data[i];
+      return { ch, ink: sum / (255 * cellW * cellH) };
+    });
+    const ramp = pickEvenRamp(measured, RAMP_LEVELS);
+    const canvas = document.createElement("canvas");
+    canvas.width = ramp.length * cellW;
+    canvas.height = cellH;
+    const actx = canvas.getContext("2d");
+    if (!actx) throw new Error("2D canvas is unavailable");
+    ramp.forEach((glyph, i) => {
+      paint(glyph.ch);
+      actx.drawImage(scratch, i * cellW, 0);
+    });
+    return {
+      canvas,
+      glyphCount: ramp.length,
+      cellW,
+      cellH,
+      ramp: ramp.map((g) => g.ch).join("")
+    };
+  }
+
+  // src/ascii/shaders.ts
+  var VERTEX_SHADER = `#version 300 es
+// Full-screen triangle from gl_VertexID, so no vertex buffer is needed.
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+`;
+  var FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+precision highp int;
+
+uniform sampler2D u_image;      // cover, mipmapped, row 0 = top of the image
+uniform sampler2D u_atlas;      // glyph strip, alpha = ink, row 0 = top of the glyph
+uniform ivec2 u_cell;           // cell size in physical pixels
+uniform vec2 u_grid;            // cols, rows
+uniform vec2 u_imageSize;
+uniform int u_glyphCount;
+uniform float u_contrast;
+uniform float u_blackFloor;
+uniform float u_saturation;
+uniform float u_sharpen;
+uniform int u_colorMode;        // 0 rgb, 1 palette, 2 duotone (see COLOR_MODE_INDEX)
+uniform vec3 u_palette[8];
+uniform int u_paletteCount;
+uniform vec3 u_duoDark;
+uniform vec3 u_duoLight;
+uniform vec3 u_bg;
+
+out vec4 outColor;
+
+const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
+const float LIFT = 0.55;            // raises ink brightness so thin glyphs stay visible
+const float DITHER_STRENGTH = 0.75; // in glyph steps
+const float BAYER[16] = float[16](
+   0.0,  8.0,  2.0, 10.0,
+  12.0,  4.0, 14.0,  6.0,
+   3.0, 11.0,  1.0,  9.0,
+  15.0,  7.0, 13.0,  5.0
+);
+
+vec3 sampleCell(vec2 cellTop, float lod) {
+  vec2 uv = clamp((cellTop + 0.5) / u_grid, vec2(0.0), vec2(1.0));
+  return textureLod(u_image, uv, lod).rgb;
+}
+
+vec3 nearestPalette(vec3 c) {
+  vec3 best = c;
+  float bestDist = 1e9;
+  for (int i = 0; i < 8; i++) {
+    if (i >= u_paletteCount) break;
+    vec3 d = u_palette[i] - c;
+    float dist = dot(d, d);
+    if (dist < bestDist) { bestDist = dist; best = u_palette[i]; }
+  }
+  return best;
+}
+
+vec3 lift(vec3 c) {
+  float m = max(max(c.r, c.g), c.b);
+  vec3 hue = m > 0.001 ? c / m : vec3(1.0);
+  return hue * mix(m, 1.0, LIFT);
+}
+
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  ivec2 cell = px / u_cell;               // cell index, bottom-up
+  ivec2 inCell = px - cell * u_cell;      // pixel inside the cell, bottom-up
+  vec2 cellTop = vec2(float(cell.x), u_grid.y - 1.0 - float(cell.y));
+
+  // Average the cover over one cell using the mip chain, then sharpen with the 4 neighbors.
+  float lod = max(0.0, log2(max(u_imageSize.x / u_grid.x, u_imageSize.y / u_grid.y)) - 0.5);
+  vec3 c = sampleCell(cellTop, lod);
+  vec3 blur = 0.25 * (
+    sampleCell(cellTop + vec2( 1.0, 0.0), lod) +
+    sampleCell(cellTop + vec2(-1.0, 0.0), lod) +
+    sampleCell(cellTop + vec2( 0.0, 1.0), lod) +
+    sampleCell(cellTop + vec2( 0.0,-1.0), lod)
+  );
+  c = clamp(c + (c - blur) * u_sharpen, 0.0, 1.0);
+
+  // Luminance, black floor, then a symmetric S-curve (identity when contrast = 1).
+  float luma = dot(c, LUMA);
+  float l = clamp((luma - u_blackFloor) / (1.0 - u_blackFloor), 0.0, 1.0);
+  if (l > 0.0) {
+    float a = pow(l, u_contrast);
+    float b = pow(1.0 - l, u_contrast);
+    l = a / (a + b);
+  }
+
+  // Ordered dithering at cell level removes the banding between glyph steps.
+  float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
+  float steps = float(u_glyphCount - 1);
+  int idx = clamp(int(floor(l * steps + 0.5 + (bayer - 0.5) * DITHER_STRENGTH)), 0, u_glyphCount - 1);
+
+  float coverage = texelFetch(u_atlas, ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y), 0).a;
+
+  vec3 ink;
+  if (u_colorMode == 0) {
+    ink = mix(vec3(luma), c, u_saturation);
+  } else if (u_colorMode == 1) {
+    ink = nearestPalette(c);
+  } else {
+    ink = mix(u_duoDark, u_duoLight, l);
+  }
+
+  outColor = vec4(mix(u_bg, lift(clamp(ink, 0.0, 1.0)), coverage), 1.0);
+}
+`;
+
+  // src/ascii/renderer.ts
+  var NOOP_RENDERER = {
+    setImage() {
+    },
+    setPalette() {
+    },
+    updateSettings() {
+    },
+    resize() {
+    },
+    clear() {
+    }
+  };
+  var UNIFORM_NAMES = [
+    "u_image",
+    "u_atlas",
+    "u_cell",
+    "u_grid",
+    "u_imageSize",
+    "u_glyphCount",
+    "u_contrast",
+    "u_blackFloor",
+    "u_saturation",
+    "u_sharpen",
+    "u_colorMode",
+    "u_palette",
+    "u_paletteCount",
+    "u_duoDark",
+    "u_duoLight",
+    "u_bg"
+  ];
+  function compile(gl, type, source) {
+    const shader = gl.createShader(type);
+    if (!shader) throw new Error("Could not create shader");
+    gl.shaderSource(shader, source);
+    gl.compileShader(shader);
+    if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
+      throw new Error(`Shader compile failed: ${gl.getShaderInfoLog(shader)}`);
+    }
+    return shader;
+  }
+  function createGlResources(gl) {
+    const program = gl.createProgram();
+    if (!program) throw new Error("Could not create program");
+    gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER));
+    gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER));
+    gl.linkProgram(program);
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
+      throw new Error(`Program link failed: ${gl.getProgramInfoLog(program)}`);
+    }
+    const vao = gl.createVertexArray();
+    const imageTex = gl.createTexture();
+    const atlasTex = gl.createTexture();
+    if (!vao || !imageTex || !atlasTex) throw new Error("Could not create GL objects");
+    const uniforms = {};
+    for (const name of UNIFORM_NAMES) uniforms[name] = gl.getUniformLocation(program, name);
+    return { program, vao, imageTex, atlasTex, uniforms };
+  }
+  function createAsciiRenderer(mount, options) {
+    mount.dataset.hasImage = "false";
+    const canvas = document.createElement("canvas");
+    canvas.className = "ascii-canvas";
+    const glOrNull = canvas.getContext("webgl2", { alpha: false, antialias: false });
+    let res;
+    try {
+      if (!glOrNull) throw new Error("WebGL2 is not available");
+      res = createGlResources(glOrNull);
+    } catch (error) {
+      console.error("[ascii] renderer disabled:", error);
+      mount.dataset.status = "unavailable";
+      return NOOP_RENDERER;
+    }
+    const gl = glOrNull;
+    mount.appendChild(canvas);
+    const settings = { ...DEFAULT_ASCII_SETTINGS };
+    const paletteData = new Float32Array(MAX_PALETTE * 3);
+    let paletteCount = 0;
+    let duotone = pickDuotone([]);
+    let image = null;
+    let imageW = 0;
+    let imageH = 0;
+    let atlas = null;
+    let atlasStale = true;
+    let grid = null;
+    let drawQueued = false;
+    function dpr() {
+      return window.devicePixelRatio || 1;
+    }
+    function ensureAtlas() {
+      const cellH = Math.max(6, Math.round(settings.cellSize * dpr()));
+      if (!atlas || atlas.cellH !== cellH) {
+        atlas = buildAtlas(cellH);
+        atlasStale = true;
+      }
+      if (atlasStale) {
+        gl.activeTexture(gl.TEXTURE1);
+        gl.bindTexture(gl.TEXTURE_2D, res.atlasTex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        atlasStale = false;
+      }
+      return atlas;
+    }
+    function uploadImage() {
+      if (!image) return;
+      imageW = image.naturalWidth;
+      imageH = image.naturalHeight;
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, res.imageTex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    }
+    function layout(a) {
+      const ratio = dpr();
+      const box = options.getMaxBox();
+      const next = computeGrid(
+        imageW,
+        imageH,
+        a.cellW,
+        a.cellH,
+        box.width * ratio,
+        box.height * ratio
+      );
+      const w = next.cols * a.cellW;
+      const h = next.rows * a.cellH;
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      canvas.style.width = `${w / ratio}px`;
+      canvas.style.height = `${h / ratio}px`;
+      gl.viewport(0, 0, w, h);
+      if (!grid || grid.cols !== next.cols || grid.rows !== next.rows) {
+        grid = next;
+        options.onGridChange?.(next);
+      }
+      return next;
+    }
+    function draw() {
+      drawQueued = false;
+      if (!image || gl.isContextLost()) return;
+      const a = ensureAtlas();
+      const g = layout(a);
+      const u = res.uniforms;
+      gl.useProgram(res.program);
+      gl.bindVertexArray(res.vao);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, res.imageTex);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, res.atlasTex);
+      gl.uniform1i(u.u_image, 0);
+      gl.uniform1i(u.u_atlas, 1);
+      gl.uniform2i(u.u_cell, a.cellW, a.cellH);
+      gl.uniform2f(u.u_grid, g.cols, g.rows);
+      gl.uniform2f(u.u_imageSize, imageW, imageH);
+      gl.uniform1i(u.u_glyphCount, a.glyphCount);
+      gl.uniform1f(u.u_contrast, settings.contrast);
+      gl.uniform1f(u.u_blackFloor, settings.blackFloor);
+      gl.uniform1f(u.u_saturation, settings.saturation);
+      gl.uniform1f(u.u_sharpen, settings.sharpen);
+      gl.uniform1i(u.u_colorMode, COLOR_MODE_INDEX[settings.colorMode]);
+      gl.uniform3fv(u.u_palette, paletteData);
+      gl.uniform1i(u.u_paletteCount, paletteCount);
+      gl.uniform3f(u.u_duoDark, ...duotone.dark);
+      gl.uniform3f(u.u_duoLight, ...duotone.light);
+      gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    function scheduleDraw() {
+      if (drawQueued || !image) return;
+      drawQueued = true;
+      requestAnimationFrame(draw);
+    }
+    canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
+    canvas.addEventListener("webglcontextrestored", () => {
+      try {
+        res = createGlResources(gl);
+      } catch (error) {
+        console.error("[ascii] could not restore the GL context:", error);
+        mount.dataset.status = "unavailable";
+        return;
+      }
+      atlasStale = true;
+      uploadImage();
+      scheduleDraw();
+    });
+    return {
+      setImage(img) {
+        if (img.naturalWidth === 0 || img.naturalHeight === 0) return;
+        image = img;
+        uploadImage();
+        mount.dataset.hasImage = "true";
+        scheduleDraw();
+      },
+      setPalette(dominant, palette) {
+        const colors = buildPalette(dominant, palette, MAX_PALETTE);
+        paletteData.fill(0);
+        colors.forEach((rgb, i) => paletteData.set(rgb, i * 3));
+        paletteCount = colors.length;
+        duotone = pickDuotone(colors);
+        scheduleDraw();
+      },
+      updateSettings(patch) {
+        Object.assign(settings, patch);
+        scheduleDraw();
+      },
+      resize() {
+        scheduleDraw();
+      },
+      clear() {
+        image = null;
+        grid = null;
+        mount.dataset.hasImage = "false";
+        options.onGridChange?.(null);
+      }
+    };
+  }
+
+  // src/dom.ts
   function requireEl(selector) {
     const el = document.querySelector(selector);
     if (!el) throw new Error(`Missing DOM element: ${selector}`);
     return el;
   }
+
+  // src/controls.ts
+  var SLIDERS = ["cellSize", "contrast", "blackFloor", "saturation", "sharpen"];
+  var DECIMALS = {
+    cellSize: 0,
+    contrast: 2,
+    blackFloor: 2,
+    saturation: 2,
+    sharpen: 2
+  };
+  function bindAsciiControls(renderer, initial) {
+    for (const key of SLIDERS) {
+      const input = requireEl(`#ctl-${key}`);
+      const output = requireEl(`#ctl-${key}-val`);
+      input.value = String(initial[key]);
+      output.textContent = initial[key].toFixed(DECIMALS[key]);
+      input.addEventListener("input", () => {
+        const value = Number(input.value);
+        output.textContent = value.toFixed(DECIMALS[key]);
+        const patch = {};
+        patch[key] = value;
+        renderer.updateSettings(patch);
+      });
+    }
+    const mode = requireEl("#ctl-colorMode");
+    mode.value = initial.colorMode;
+    mode.addEventListener("change", () => {
+      renderer.updateSettings({ colorMode: mode.value });
+    });
+  }
+
+  // src/ui.ts
+  var DOCK_RESERVED_PX = 392;
+  var FRAME_CHROME_PX = 140;
   function displayValue(value) {
     if (value === null || value === "") return "\u2014";
     return String(value);
@@ -182,6 +711,18 @@
       localRes: requireEl("#dbg-local-res"),
       localDominant: requireEl("#dbg-local-dominant")
     };
+    const gridReadout = requireEl("#ctl-grid");
+    const ascii = createAsciiRenderer(requireEl("#ascii-mount"), {
+      getMaxBox: () => ({
+        width: Math.max(320, window.innerWidth - 2 * DOCK_RESERVED_PX),
+        height: Math.max(240, window.innerHeight - FRAME_CHROME_PX)
+      }),
+      onGridChange: (grid) => {
+        gridReadout.textContent = grid ? `${grid.cols}\xD7${grid.rows} (${(grid.cols * grid.rows).toLocaleString()})` : "\u2014";
+      }
+    });
+    bindAsciiControls(ascii, DEFAULT_ASCII_SETTINGS);
+    window.addEventListener("resize", () => ascii.resize());
     const colorThief = typeof ColorThief === "function" ? new ColorThief() : null;
     let activeState = null;
     let rafId = null;
@@ -237,6 +778,8 @@
           state2.local.colorThiefPalette = [];
         }
       }
+      ascii.setPalette(state2.local.colorThiefDominant, state2.local.colorThiefPalette);
+      ascii.setImage(cover);
       render(state2);
     }
     cover.addEventListener("load", () => {
@@ -305,6 +848,7 @@
           }
         } else {
           cover.removeAttribute("src");
+          ascii.clear();
         }
       }
       const resText = state2.local.naturalWidth > 0 ? `${state2.local.naturalWidth}\xD7${state2.local.naturalHeight}` : "\u2014";
