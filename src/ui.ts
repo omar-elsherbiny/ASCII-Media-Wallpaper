@@ -11,10 +11,12 @@ import {
   safeColor,
 } from './state';
 
-// Space the ASCII frame must leave free. The side dock is mirrored on the left to keep it centered.
+// Share of the window the ASCII art may fill (width and height).
+const VIEWPORT_FILL = 0.86;
+// With the debug dock open, keep this much free on each side so the art stays centered.
 const DOCK_RESERVED_PX = 392;
-// Header bar, footer bar, borders, and breathing room above and below the frame.
-const FRAME_CHROME_PX = 140;
+// Height of the one-line caption under the art.
+const CAPTION_RESERVED_PX = 28;
 
 function displayValue(value: string | number | boolean | null): string {
   if (value === null || value === '') return '—';
@@ -28,7 +30,6 @@ export interface UI {
 export function createUI(): UI {
   const root = document.documentElement;
   const stage = requireEl<HTMLElement>('#stage');
-  const playbackState = requireEl<HTMLElement>('#playback-state');
   const progressPct = requireEl<HTMLElement>('#progress-pct');
   const coverWrap = requireEl<HTMLElement>('.cover-wrap');
   const cover = requireEl<HTMLImageElement>('#cover');
@@ -60,18 +61,31 @@ export function createUI(): UI {
   };
 
   const gridReadout = requireEl<HTMLElement>('#ctl-grid');
+  const exposureReadout = requireEl<HTMLElement>('#ctl-exposure-val');
   const ascii = createAsciiRenderer(requireEl<HTMLElement>('#ascii-mount'), {
-    getMaxBox: () => ({
-      width: Math.max(320, window.innerWidth - 2 * DOCK_RESERVED_PX),
-      height: Math.max(240, window.innerHeight - FRAME_CHROME_PX),
-    }),
+    getMaxBox: () => {
+      const debugOn = stage.dataset.debug === 'true';
+      const captionPx = stage.dataset.caption === 'false' ? 0 : CAPTION_RESERVED_PX;
+      const width = debugOn
+        ? window.innerWidth - 2 * DOCK_RESERVED_PX
+        : window.innerWidth * VIEWPORT_FILL;
+      return {
+        width: Math.max(320, width),
+        height: Math.max(240, window.innerHeight * VIEWPORT_FILL - captionPx),
+      };
+    },
     onGridChange: (grid) => {
       gridReadout.textContent = grid
         ? `${grid.cols}×${grid.rows} (${(grid.cols * grid.rows).toLocaleString()})`
         : '—';
     },
+    onExposureChange: (exposure) => {
+      exposureReadout.textContent = exposure
+        ? `${exposure.low.toFixed(2)} – ${exposure.high.toFixed(2)}`
+        : '—';
+    },
   });
-  bindAsciiControls(ascii, DEFAULT_ASCII_SETTINGS);
+  bindAsciiControls(ascii, stage, DEFAULT_ASCII_SETTINGS);
   window.addEventListener('resize', () => ascii.resize());
 
   const colorThief = typeof ColorThief === 'function' ? new ColorThief() : null;
@@ -123,6 +137,7 @@ export function createUI(): UI {
     }
   }
 
+  // ColorThief only feeds the debug dock now. The ASCII shader reads the cover directly.
   function extractFromLoadedCover(state: MediaState): void {
     if (!cover.complete || cover.naturalWidth === 0) return;
 
@@ -143,7 +158,6 @@ export function createUI(): UI {
       }
     }
 
-    ascii.setPalette(state.local.colorThiefDominant, state.local.colorThiefPalette);
     ascii.setImage(cover);
     render(state);
   }
@@ -203,7 +217,6 @@ export function createUI(): UI {
     stage.dataset.enabled = String(state.status.enabled !== false);
     stage.dataset.state = state.playback.state;
 
-    playbackState.textContent = state.playback.state;
     title.textContent = state.properties.title || '—';
     artist.textContent =
       state.properties.artist || state.properties.albumArtist || '—';

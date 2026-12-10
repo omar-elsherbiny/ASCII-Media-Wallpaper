@@ -7,3 +7,4 @@ models/
 scripts/
 .test-out.js
 .harness.html
+.harness-covers.js

@@ -1,7 +1,5 @@
 // Pure helpers with no DOM or WebGL access, so they run in the Node unit tests.
 
-export type Rgb01 = [number, number, number];
-
 export interface Glyph {
   ch: string;
   /** Fraction of the cell covered by ink (0 = empty, 1 = solid). */
@@ -11,6 +9,13 @@ export interface Glyph {
 export interface Grid {
   cols: number;
   rows: number;
+}
+
+export interface Exposure {
+  /** Brightness that maps to "empty". */
+  low: number;
+  /** Brightness that maps to the densest glyph. */
+  high: number;
 }
 
 /** Keep `levels` glyphs whose ink values are evenly spaced from the lowest to the highest. */
@@ -70,70 +75,29 @@ export function computeGrid(
   return { cols, rows };
 }
 
-export function hexToRgb01(hex: string): Rgb01 | null {
-  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
-  if (!match) return null;
-  let digits = match[1];
-  if (digits.length === 3) {
-    digits = digits.split('').map((d) => d + d).join('');
-  }
-  const n = parseInt(digits, 16);
-  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+/** Brightness that also counts saturated colors. Must match `brightness()` in the shader. */
+export function chromaBrightness(r: number, g: number, b: number, chromaWeight: number): number {
+  const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return luma + (Math.max(r, g, b) - luma) * chromaWeight;
 }
 
-/** Dominant color first, then the palette. Skips duplicates and invalid colors. */
-export function buildPalette(
-  dominant: string | null,
-  palette: string[],
-  max: number
-): Rgb01[] {
-  const seen = new Set<string>();
-  const out: Rgb01[] = [];
-  const all = dominant ? [dominant, ...palette] : palette;
+const MIN_EXPOSURE_SPAN = 0.28;
 
-  for (const hex of all) {
-    const key = hex.trim().toLowerCase();
-    if (seen.has(key)) continue;
-    const rgb = hexToRgb01(key);
-    if (!rgb) continue;
-    seen.add(key);
-    out.push(rgb);
-    if (out.length === max) break;
-  }
-  return out;
-}
+/**
+ * Find the brightness range a cover really uses, so dark covers use the whole ramp
+ * while black backgrounds stay black.
+ * - `low` follows the 5th percentile but never above 0.14 (bright covers keep their shadows).
+ * - `high` follows the 98th percentile, kept between 0.30 and 0.96, and at least
+ *   `MIN_EXPOSURE_SPAN` above `low` so flat covers do not amplify noise.
+ */
+export function computeExposure(brightness: ArrayLike<number>): Exposure {
+  const n = brightness.length;
+  if (n === 0) return { low: 0, high: 1 };
 
-const luma = ([r, g, b]: Rgb01): number => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-const brightest = ([r, g, b]: Rgb01): number => Math.max(r, g, b);
-const distance = (a: Rgb01, b: Rgb01): number =>
-  Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const sorted = Array.from(brightness).sort((a, b) => a - b);
+  const at = (q: number): number => sorted[Math.min(n - 1, Math.max(0, Math.round(q * (n - 1))))];
 
-/** Choose the two most different bright-enough colors. The darker one is `dark`. */
-export function pickDuotone(colors: Rgb01[]): { dark: Rgb01; light: Rgb01 } {
-  if (colors.length === 0) {
-    return { dark: [0.2, 0.25, 0.4], light: [1, 1, 1] };
-  }
-  if (colors.length === 1) {
-    const [r, g, b] = colors[0];
-    return { dark: [r * 0.35, g * 0.35, b * 0.35], light: colors[0] };
-  }
-
-  // Near-black colors vanish on the black background, so prefer visible ones.
-  const visible = colors.filter((c) => brightest(c) >= 0.25);
-  const pool = visible.length >= 2 ? visible : colors;
-
-  let best: [Rgb01, Rgb01] = [pool[0], pool[1]];
-  let bestDist = -1;
-  for (let i = 0; i < pool.length; i++) {
-    for (let j = i + 1; j < pool.length; j++) {
-      const d = distance(pool[i], pool[j]);
-      if (d > bestDist) {
-        bestDist = d;
-        best = [pool[i], pool[j]];
-      }
-    }
-  }
-
-  const [a, b] = best;
-  return luma(a) <= luma(b) ? { dark: a, light: b } : { dark: b, light: a };
+  const low = Math.min(0.14, Math.max(0, at(0.05)));
+  const high = Math.max(low + MIN_EXPOSURE_SPAN, Math.min(0.96, Math.max(0.3, at(0.98))));
+  return { low, high };
 }

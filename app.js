@@ -143,22 +143,32 @@
   // src/ascii/config.ts
   var DEFAULT_ASCII_SETTINGS = {
     cellSize: 10,
-    contrast: 1.25,
-    blackFloor: 0.07,
-    saturation: 1.35,
-    sharpen: 0.45,
-    colorMode: "rgb"
+    saturation: 1.25,
+    rampStyle: "code"
   };
-  var COLOR_MODE_INDEX = {
-    rgb: 0,
-    palette: 1,
-    duotone: 2
+  var TUNING = {
+    /** S-curve strength after exposure. 1 = off. */
+    contrast: 1.22,
+    /** Normalized brightness below this becomes empty space. */
+    blackFloor: 0.04,
+    /** Unsharp-mask strength against the 4 neighbor cells. */
+    sharpen: 0.4,
+    /** Share of max(r, g, b) mixed into brightness, so saturated reds and blues are not dim. */
+    chromaWeight: 0.35
   };
   var BACKGROUND_RGB = [4 / 255, 4 / 255, 6 / 255];
-  var MAX_PALETTE = 8;
-  var RAMP_LEVELS = 20;
-  var GLYPH_CANDIDATES = " .'`^\",:;Il!i><~+_-?][}{1)(|/\\tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+  var RAMP_CANDIDATES = {
+    code: " .'`^,:;i!~+_-?1tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
+    classic: " .,:;i1tfLCG08@",
+    minimal: " .:-=+*#%@"
+  };
+  var RAMP_LEVELS = {
+    code: 20,
+    classic: 15,
+    minimal: 10
+  };
   var FONT_STACK = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+  var EXPOSURE_SAMPLE_SIZE = 96;
 
   // src/ascii/math.ts
   function pickEvenRamp(glyphs, levels) {
@@ -200,61 +210,23 @@
     );
     return { cols, rows };
   }
-  function hexToRgb01(hex) {
-    const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
-    if (!match) return null;
-    let digits = match[1];
-    if (digits.length === 3) {
-      digits = digits.split("").map((d) => d + d).join("");
-    }
-    const n = parseInt(digits, 16);
-    return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+  function chromaBrightness(r, g, b, chromaWeight) {
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return luma + (Math.max(r, g, b) - luma) * chromaWeight;
   }
-  function buildPalette(dominant, palette, max) {
-    const seen = /* @__PURE__ */ new Set();
-    const out = [];
-    const all = dominant ? [dominant, ...palette] : palette;
-    for (const hex of all) {
-      const key = hex.trim().toLowerCase();
-      if (seen.has(key)) continue;
-      const rgb = hexToRgb01(key);
-      if (!rgb) continue;
-      seen.add(key);
-      out.push(rgb);
-      if (out.length === max) break;
-    }
-    return out;
-  }
-  var luma = ([r, g, b]) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  var brightest = ([r, g, b]) => Math.max(r, g, b);
-  var distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
-  function pickDuotone(colors) {
-    if (colors.length === 0) {
-      return { dark: [0.2, 0.25, 0.4], light: [1, 1, 1] };
-    }
-    if (colors.length === 1) {
-      const [r, g, b2] = colors[0];
-      return { dark: [r * 0.35, g * 0.35, b2 * 0.35], light: colors[0] };
-    }
-    const visible = colors.filter((c) => brightest(c) >= 0.25);
-    const pool = visible.length >= 2 ? visible : colors;
-    let best = [pool[0], pool[1]];
-    let bestDist = -1;
-    for (let i = 0; i < pool.length; i++) {
-      for (let j = i + 1; j < pool.length; j++) {
-        const d = distance(pool[i], pool[j]);
-        if (d > bestDist) {
-          bestDist = d;
-          best = [pool[i], pool[j]];
-        }
-      }
-    }
-    const [a, b] = best;
-    return luma(a) <= luma(b) ? { dark: a, light: b } : { dark: b, light: a };
+  var MIN_EXPOSURE_SPAN = 0.28;
+  function computeExposure(brightness) {
+    const n = brightness.length;
+    if (n === 0) return { low: 0, high: 1 };
+    const sorted = Array.from(brightness).sort((a, b) => a - b);
+    const at = (q) => sorted[Math.min(n - 1, Math.max(0, Math.round(q * (n - 1))))];
+    const low = Math.min(0.14, Math.max(0, at(0.05)));
+    const high = Math.max(low + MIN_EXPOSURE_SPAN, Math.min(0.96, Math.max(0.3, at(0.98))));
+    return { low, high };
   }
 
   // src/ascii/atlas.ts
-  function buildAtlas(cellH) {
+  function buildAtlas(cellH, rampStyle) {
     const fontPx = Math.max(4, Math.round(cellH * 0.9));
     const font = `${fontPx}px ${FONT_STACK}`;
     const scratch = document.createElement("canvas");
@@ -272,14 +244,14 @@
       sctx.textBaseline = "middle";
       sctx.fillText(ch, cellW / 2, cellH / 2);
     };
-    const measured = Array.from(new Set(GLYPH_CANDIDATES)).map((ch) => {
+    const measured = Array.from(new Set(RAMP_CANDIDATES[rampStyle])).map((ch) => {
       paint(ch);
       const data = sctx.getImageData(0, 0, cellW, cellH).data;
       let sum = 0;
       for (let i = 3; i < data.length; i += 4) sum += data[i];
       return { ch, ink: sum / (255 * cellW * cellH) };
     });
-    const ramp = pickEvenRamp(measured, RAMP_LEVELS);
+    const ramp = pickEvenRamp(measured, RAMP_LEVELS[rampStyle]);
     const canvas = document.createElement("canvas");
     canvas.width = ramp.length * cellW;
     canvas.height = cellH;
@@ -294,6 +266,7 @@
       glyphCount: ramp.length,
       cellW,
       cellH,
+      rampStyle,
       ramp: ramp.map((g) => g.ch).join("")
     };
   }
@@ -316,22 +289,20 @@ uniform ivec2 u_cell;           // cell size in physical pixels
 uniform vec2 u_grid;            // cols, rows
 uniform vec2 u_imageSize;
 uniform int u_glyphCount;
-uniform float u_contrast;
+uniform float u_expLow;         // per-cover brightness range (see computeExposure)
+uniform float u_expHigh;
+uniform float u_contrast;       // fixed tuning values from TUNING in config.ts
 uniform float u_blackFloor;
-uniform float u_saturation;
 uniform float u_sharpen;
-uniform int u_colorMode;        // 0 rgb, 1 palette, 2 duotone (see COLOR_MODE_INDEX)
-uniform vec3 u_palette[8];
-uniform int u_paletteCount;
-uniform vec3 u_duoDark;
-uniform vec3 u_duoLight;
+uniform float u_chromaWeight;
+uniform float u_saturation;     // the only user-facing look control besides cell size and ramp
 uniform vec3 u_bg;
 
 out vec4 outColor;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-const float LIFT = 0.55;            // raises ink brightness so thin glyphs stay visible
-const float DITHER_STRENGTH = 0.75; // in glyph steps
+const float LIFT = 0.6;             // how far bright glyphs are pushed toward full brightness
+const float DITHER_STRENGTH = 0.65; // in glyph steps
 const float BAYER[16] = float[16](
    0.0,  8.0,  2.0, 10.0,
   12.0,  4.0, 14.0,  6.0,
@@ -344,22 +315,10 @@ vec3 sampleCell(vec2 cellTop, float lod) {
   return textureLod(u_image, uv, lod).rgb;
 }
 
-vec3 nearestPalette(vec3 c) {
-  vec3 best = c;
-  float bestDist = 1e9;
-  for (int i = 0; i < 8; i++) {
-    if (i >= u_paletteCount) break;
-    vec3 d = u_palette[i] - c;
-    float dist = dot(d, d);
-    if (dist < bestDist) { bestDist = dist; best = u_palette[i]; }
-  }
-  return best;
-}
-
-vec3 lift(vec3 c) {
-  float m = max(max(c.r, c.g), c.b);
-  vec3 hue = m > 0.001 ? c / m : vec3(1.0);
-  return hue * mix(m, 1.0, LIFT);
+// Must match chromaBrightness() in src/ascii/math.ts.
+float brightness(vec3 c) {
+  float luma = dot(c, LUMA);
+  return mix(luma, max(max(c.r, c.g), c.b), u_chromaWeight);
 }
 
 void main() {
@@ -379,9 +338,9 @@ void main() {
   );
   c = clamp(c + (c - blur) * u_sharpen, 0.0, 1.0);
 
-  // Luminance, black floor, then a symmetric S-curve (identity when contrast = 1).
-  float luma = dot(c, LUMA);
-  float l = clamp((luma - u_blackFloor) / (1.0 - u_blackFloor), 0.0, 1.0);
+  // Stretch this cover's own brightness range to 0..1, then black floor and an S-curve.
+  float l = clamp((brightness(c) - u_expLow) / max(0.05, u_expHigh - u_expLow), 0.0, 1.0);
+  l = clamp((l - u_blackFloor) / (1.0 - u_blackFloor), 0.0, 1.0);
   if (l > 0.0) {
     float a = pow(l, u_contrast);
     float b = pow(1.0 - l, u_contrast);
@@ -395,24 +354,21 @@ void main() {
 
   float coverage = texelFetch(u_atlas, ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y), 0).a;
 
-  vec3 ink;
-  if (u_colorMode == 0) {
-    ink = mix(vec3(luma), c, u_saturation);
-  } else if (u_colorMode == 1) {
-    ink = nearestPalette(c);
-  } else {
-    ink = mix(u_duoDark, u_duoLight, l);
-  }
+  // Ink color: same exposure gain as the brightness, then saturation, then a lift that
+  // grows with brightness so shadows stay moody and highlights pop against the background.
+  vec3 ink = clamp(c / max(u_expHigh, 0.25), 0.0, 1.0);
+  ink = clamp(mix(vec3(dot(ink, LUMA)), ink, u_saturation), 0.0, 1.0);
+  float m = max(max(ink.r, ink.g), ink.b);
+  vec3 hue = m > 0.001 ? ink / m : vec3(1.0);
+  ink = hue * mix(m, 1.0, LIFT * smoothstep(0.0, 0.85, l));
 
-  outColor = vec4(mix(u_bg, lift(clamp(ink, 0.0, 1.0)), coverage), 1.0);
+  outColor = vec4(mix(u_bg, ink, coverage), 1.0);
 }
 `;
 
   // src/ascii/renderer.ts
   var NOOP_RENDERER = {
     setImage() {
-    },
-    setPalette() {
     },
     updateSettings() {
     },
@@ -421,6 +377,7 @@ void main() {
     clear() {
     }
   };
+  var IDENTITY_EXPOSURE = { low: 0, high: 1 };
   var UNIFORM_NAMES = [
     "u_image",
     "u_atlas",
@@ -428,15 +385,13 @@ void main() {
     "u_grid",
     "u_imageSize",
     "u_glyphCount",
+    "u_expLow",
+    "u_expHigh",
     "u_contrast",
     "u_blackFloor",
-    "u_saturation",
     "u_sharpen",
-    "u_colorMode",
-    "u_palette",
-    "u_paletteCount",
-    "u_duoDark",
-    "u_duoLight",
+    "u_chromaWeight",
+    "u_saturation",
     "u_bg"
   ];
   function compile(gl, type, source) {
@@ -466,6 +421,31 @@ void main() {
     for (const name of UNIFORM_NAMES) uniforms[name] = gl.getUniformLocation(program, name);
     return { program, vao, imageTex, atlasTex, uniforms };
   }
+  function measureExposure(img) {
+    try {
+      const size = EXPOSURE_SAMPLE_SIZE;
+      const canvas = document.createElement("canvas");
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return IDENTITY_EXPOSURE;
+      ctx.drawImage(img, 0, 0, size, size);
+      const data = ctx.getImageData(0, 0, size, size).data;
+      const values = new Float32Array(size * size);
+      for (let i = 0; i < values.length; i++) {
+        values[i] = chromaBrightness(
+          data[i * 4] / 255,
+          data[i * 4 + 1] / 255,
+          data[i * 4 + 2] / 255,
+          TUNING.chromaWeight
+        );
+      }
+      return computeExposure(values);
+    } catch (error) {
+      console.error("[ascii] could not measure exposure:", error);
+      return IDENTITY_EXPOSURE;
+    }
+  }
   function createAsciiRenderer(mount, options) {
     mount.dataset.hasImage = "false";
     const canvas = document.createElement("canvas");
@@ -483,12 +463,10 @@ void main() {
     const gl = glOrNull;
     mount.appendChild(canvas);
     const settings = { ...DEFAULT_ASCII_SETTINGS };
-    const paletteData = new Float32Array(MAX_PALETTE * 3);
-    let paletteCount = 0;
-    let duotone = pickDuotone([]);
     let image = null;
     let imageW = 0;
     let imageH = 0;
+    let exposure = IDENTITY_EXPOSURE;
     let atlas = null;
     let atlasStale = true;
     let grid = null;
@@ -498,8 +476,8 @@ void main() {
     }
     function ensureAtlas() {
       const cellH = Math.max(6, Math.round(settings.cellSize * dpr()));
-      if (!atlas || atlas.cellH !== cellH) {
-        atlas = buildAtlas(cellH);
+      if (!atlas || atlas.cellH !== cellH || atlas.rampStyle !== settings.rampStyle) {
+        atlas = buildAtlas(cellH, settings.rampStyle);
         atlasStale = true;
       }
       if (atlasStale) {
@@ -573,15 +551,13 @@ void main() {
       gl.uniform2f(u.u_grid, g.cols, g.rows);
       gl.uniform2f(u.u_imageSize, imageW, imageH);
       gl.uniform1i(u.u_glyphCount, a.glyphCount);
-      gl.uniform1f(u.u_contrast, settings.contrast);
-      gl.uniform1f(u.u_blackFloor, settings.blackFloor);
+      gl.uniform1f(u.u_expLow, exposure.low);
+      gl.uniform1f(u.u_expHigh, exposure.high);
+      gl.uniform1f(u.u_contrast, TUNING.contrast);
+      gl.uniform1f(u.u_blackFloor, TUNING.blackFloor);
+      gl.uniform1f(u.u_sharpen, TUNING.sharpen);
+      gl.uniform1f(u.u_chromaWeight, TUNING.chromaWeight);
       gl.uniform1f(u.u_saturation, settings.saturation);
-      gl.uniform1f(u.u_sharpen, settings.sharpen);
-      gl.uniform1i(u.u_colorMode, COLOR_MODE_INDEX[settings.colorMode]);
-      gl.uniform3fv(u.u_palette, paletteData);
-      gl.uniform1i(u.u_paletteCount, paletteCount);
-      gl.uniform3f(u.u_duoDark, ...duotone.dark);
-      gl.uniform3f(u.u_duoLight, ...duotone.light);
       gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
@@ -607,16 +583,10 @@ void main() {
       setImage(img) {
         if (img.naturalWidth === 0 || img.naturalHeight === 0) return;
         image = img;
+        exposure = measureExposure(img);
+        options.onExposureChange?.(exposure);
         uploadImage();
         mount.dataset.hasImage = "true";
-        scheduleDraw();
-      },
-      setPalette(dominant, palette) {
-        const colors = buildPalette(dominant, palette, MAX_PALETTE);
-        paletteData.fill(0);
-        colors.forEach((rgb, i) => paletteData.set(rgb, i * 3));
-        paletteCount = colors.length;
-        duotone = pickDuotone(colors);
         scheduleDraw();
       },
       updateSettings(patch) {
@@ -631,6 +601,7 @@ void main() {
         grid = null;
         mount.dataset.hasImage = "false";
         options.onGridChange?.(null);
+        options.onExposureChange?.(null);
       }
     };
   }
@@ -643,53 +614,62 @@ void main() {
   }
 
   // src/controls.ts
-  var PCT_KEYS = ["contrast", "blackFloor", "saturation", "sharpen"];
-  function bindAsciiControls(renderer, initial) {
+  var RAMP_STYLES = ["code", "classic", "minimal"];
+  function bindAsciiControls(renderer, stage, initial) {
     const current = { ...initial };
     const readouts = {
-      colorMode: requireEl("#ctl-colorMode-val"),
+      rampStyle: requireEl("#ctl-rampStyle-val"),
       cellSize: requireEl("#ctl-cellSize-val"),
-      contrast: requireEl("#ctl-contrast-val"),
-      blackFloor: requireEl("#ctl-blackFloor-val"),
-      saturation: requireEl("#ctl-saturation-val"),
-      sharpen: requireEl("#ctl-sharpen-val")
+      saturation: requireEl("#ctl-saturation-val")
     };
     function syncReadouts() {
-      readouts.colorMode.textContent = current.colorMode;
+      readouts.rampStyle.textContent = current.rampStyle;
       readouts.cellSize.textContent = String(current.cellSize);
-      readouts.contrast.textContent = current.contrast.toFixed(2);
-      readouts.blackFloor.textContent = current.blackFloor.toFixed(2);
       readouts.saturation.textContent = current.saturation.toFixed(2);
-      readouts.sharpen.textContent = current.sharpen.toFixed(2);
     }
+    stage.dataset.debug = "false";
+    stage.dataset.caption = "true";
     syncReadouts();
     window.wallpaperPropertyListener = {
       applyUserProperties(props) {
         const patch = {};
-        const mode = props.colorMode?.value;
-        if (mode === "rgb" || mode === "palette" || mode === "duotone") {
-          patch.colorMode = mode;
-        }
         const cell = Number(props.cellSize?.value);
         if (Number.isFinite(cell) && cell >= 5 && cell <= 20) {
           patch.cellSize = Math.round(cell);
         }
-        for (const key of PCT_KEYS) {
-          const raw = Number(props[key]?.value);
-          if (Number.isFinite(raw)) patch[key] = raw / 100;
+        const saturation = Number(props.saturation?.value);
+        if (Number.isFinite(saturation)) {
+          patch.saturation = Math.min(2, Math.max(0, saturation / 100));
+        }
+        const ramp = props.rampStyle?.value;
+        if (typeof ramp === "string" && RAMP_STYLES.includes(ramp)) {
+          patch.rampStyle = ramp;
+        }
+        let layoutChanged = false;
+        const debug = props.showDebug?.value;
+        if (typeof debug === "boolean") {
+          stage.dataset.debug = String(debug);
+          layoutChanged = true;
+        }
+        const caption = props.showCaption?.value;
+        if (typeof caption === "boolean") {
+          stage.dataset.caption = String(caption);
+          layoutChanged = true;
         }
         if (Object.keys(patch).length > 0) {
           Object.assign(current, patch);
-          syncReadouts();
           renderer.updateSettings(patch);
+          syncReadouts();
         }
+        if (layoutChanged) renderer.resize();
       }
     };
   }
 
   // src/ui.ts
+  var VIEWPORT_FILL = 0.86;
   var DOCK_RESERVED_PX = 392;
-  var FRAME_CHROME_PX = 140;
+  var CAPTION_RESERVED_PX = 28;
   function displayValue(value) {
     if (value === null || value === "") return "\u2014";
     return String(value);
@@ -697,7 +677,6 @@ void main() {
   function createUI() {
     const root = document.documentElement;
     const stage = requireEl("#stage");
-    const playbackState = requireEl("#playback-state");
     const progressPct = requireEl("#progress-pct");
     const coverWrap = requireEl(".cover-wrap");
     const cover = requireEl("#cover");
@@ -727,16 +706,25 @@ void main() {
       localDominant: requireEl("#dbg-local-dominant")
     };
     const gridReadout = requireEl("#ctl-grid");
+    const exposureReadout = requireEl("#ctl-exposure-val");
     const ascii = createAsciiRenderer(requireEl("#ascii-mount"), {
-      getMaxBox: () => ({
-        width: Math.max(320, window.innerWidth - 2 * DOCK_RESERVED_PX),
-        height: Math.max(240, window.innerHeight - FRAME_CHROME_PX)
-      }),
+      getMaxBox: () => {
+        const debugOn = stage.dataset.debug === "true";
+        const captionPx = stage.dataset.caption === "false" ? 0 : CAPTION_RESERVED_PX;
+        const width = debugOn ? window.innerWidth - 2 * DOCK_RESERVED_PX : window.innerWidth * VIEWPORT_FILL;
+        return {
+          width: Math.max(320, width),
+          height: Math.max(240, window.innerHeight * VIEWPORT_FILL - captionPx)
+        };
+      },
       onGridChange: (grid) => {
         gridReadout.textContent = grid ? `${grid.cols}\xD7${grid.rows} (${(grid.cols * grid.rows).toLocaleString()})` : "\u2014";
+      },
+      onExposureChange: (exposure) => {
+        exposureReadout.textContent = exposure ? `${exposure.low.toFixed(2)} \u2013 ${exposure.high.toFixed(2)}` : "\u2014";
       }
     });
-    bindAsciiControls(ascii, DEFAULT_ASCII_SETTINGS);
+    bindAsciiControls(ascii, stage, DEFAULT_ASCII_SETTINGS);
     window.addEventListener("resize", () => ascii.resize());
     const colorThief = typeof ColorThief === "function" ? new ColorThief() : null;
     let activeState = null;
@@ -793,7 +781,6 @@ void main() {
           state2.local.colorThiefPalette = [];
         }
       }
-      ascii.setPalette(state2.local.colorThiefDominant, state2.local.colorThiefPalette);
       ascii.setImage(cover);
       render(state2);
     }
@@ -838,7 +825,6 @@ void main() {
       activeState = state2;
       stage.dataset.enabled = String(state2.status.enabled !== false);
       stage.dataset.state = state2.playback.state;
-      playbackState.textContent = state2.playback.state;
       title.textContent = state2.properties.title || "\u2014";
       artist.textContent = state2.properties.artist || state2.properties.albumArtist || "\u2014";
       const glowPrimary = safeColor(

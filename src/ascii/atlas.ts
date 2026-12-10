@@ -1,12 +1,14 @@
-import { FONT_STACK, GLYPH_CANDIDATES, RAMP_LEVELS } from './config';
+import { FONT_STACK, RAMP_CANDIDATES, RAMP_LEVELS } from './config';
+import type { AsciiRampStyle } from './config';
 import { Glyph, pickEvenRamp } from './math';
 
 export interface GlyphAtlas {
-  /** One row of glyphs, darkest (index 0, a space) to densest. White ink in the alpha channel. */
+  /** One row of glyphs, emptiest (index 0, a space) to densest. White ink in the alpha channel. */
   canvas: HTMLCanvasElement;
   glyphCount: number;
   cellW: number;
   cellH: number;
+  rampStyle: AsciiRampStyle;
   ramp: string;
 }
 
@@ -14,7 +16,7 @@ export interface GlyphAtlas {
  * Draw the candidate glyphs at the exact physical cell size, measure how much ink each one
  * covers, and keep an evenly spaced subset. The cell width comes from the font advance.
  */
-export function buildAtlas(cellH: number): GlyphAtlas {
+export function buildAtlas(cellH: number, rampStyle: AsciiRampStyle): GlyphAtlas {
   const fontPx = Math.max(4, Math.round(cellH * 0.9));
   const font = `${fontPx}px ${FONT_STACK}`;
 
@@ -36,7 +38,7 @@ export function buildAtlas(cellH: number): GlyphAtlas {
     sctx.fillText(ch, cellW / 2, cellH / 2);
   };
 
-  const measured: Glyph[] = Array.from(new Set(GLYPH_CANDIDATES)).map((ch) => {
+  const measured: Glyph[] = Array.from(new Set(RAMP_CANDIDATES[rampStyle])).map((ch) => {
     paint(ch);
     const data = sctx.getImageData(0, 0, cellW, cellH).data;
     let sum = 0;
@@ -44,7 +46,7 @@ export function buildAtlas(cellH: number): GlyphAtlas {
     return { ch, ink: sum / (255 * cellW * cellH) };
   });
 
-  const ramp = pickEvenRamp(measured, RAMP_LEVELS);
+  const ramp = pickEvenRamp(measured, RAMP_LEVELS[rampStyle]);
 
   const canvas = document.createElement('canvas');
   canvas.width = ramp.length * cellW;
@@ -61,6 +63,7 @@ export function buildAtlas(cellH: number): GlyphAtlas {
     glyphCount: ramp.length,
     cellW,
     cellH,
+    rampStyle,
     ramp: ramp.map((g) => g.ch).join(''),
   };
 }

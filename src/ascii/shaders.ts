@@ -18,22 +18,20 @@ uniform ivec2 u_cell;           // cell size in physical pixels
 uniform vec2 u_grid;            // cols, rows
 uniform vec2 u_imageSize;
 uniform int u_glyphCount;
-uniform float u_contrast;
+uniform float u_expLow;         // per-cover brightness range (see computeExposure)
+uniform float u_expHigh;
+uniform float u_contrast;       // fixed tuning values from TUNING in config.ts
 uniform float u_blackFloor;
-uniform float u_saturation;
 uniform float u_sharpen;
-uniform int u_colorMode;        // 0 rgb, 1 palette, 2 duotone (see COLOR_MODE_INDEX)
-uniform vec3 u_palette[8];
-uniform int u_paletteCount;
-uniform vec3 u_duoDark;
-uniform vec3 u_duoLight;
+uniform float u_chromaWeight;
+uniform float u_saturation;     // the only user-facing look control besides cell size and ramp
 uniform vec3 u_bg;
 
 out vec4 outColor;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-const float LIFT = 0.55;            // raises ink brightness so thin glyphs stay visible
-const float DITHER_STRENGTH = 0.75; // in glyph steps
+const float LIFT = 0.6;             // how far bright glyphs are pushed toward full brightness
+const float DITHER_STRENGTH = 0.65; // in glyph steps
 const float BAYER[16] = float[16](
    0.0,  8.0,  2.0, 10.0,
   12.0,  4.0, 14.0,  6.0,
@@ -46,22 +44,10 @@ vec3 sampleCell(vec2 cellTop, float lod) {
   return textureLod(u_image, uv, lod).rgb;
 }
 
-vec3 nearestPalette(vec3 c) {
-  vec3 best = c;
-  float bestDist = 1e9;
-  for (int i = 0; i < 8; i++) {
-    if (i >= u_paletteCount) break;
-    vec3 d = u_palette[i] - c;
-    float dist = dot(d, d);
-    if (dist < bestDist) { bestDist = dist; best = u_palette[i]; }
-  }
-  return best;
-}
-
-vec3 lift(vec3 c) {
-  float m = max(max(c.r, c.g), c.b);
-  vec3 hue = m > 0.001 ? c / m : vec3(1.0);
-  return hue * mix(m, 1.0, LIFT);
+// Must match chromaBrightness() in src/ascii/math.ts.
+float brightness(vec3 c) {
+  float luma = dot(c, LUMA);
+  return mix(luma, max(max(c.r, c.g), c.b), u_chromaWeight);
 }
 
 void main() {
@@ -81,9 +67,9 @@ void main() {
   );
   c = clamp(c + (c - blur) * u_sharpen, 0.0, 1.0);
 
-  // Luminance, black floor, then a symmetric S-curve (identity when contrast = 1).
-  float luma = dot(c, LUMA);
-  float l = clamp((luma - u_blackFloor) / (1.0 - u_blackFloor), 0.0, 1.0);
+  // Stretch this cover's own brightness range to 0..1, then black floor and an S-curve.
+  float l = clamp((brightness(c) - u_expLow) / max(0.05, u_expHigh - u_expLow), 0.0, 1.0);
+  l = clamp((l - u_blackFloor) / (1.0 - u_blackFloor), 0.0, 1.0);
   if (l > 0.0) {
     float a = pow(l, u_contrast);
     float b = pow(1.0 - l, u_contrast);
@@ -97,15 +83,14 @@ void main() {
 
   float coverage = texelFetch(u_atlas, ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y), 0).a;
 
-  vec3 ink;
-  if (u_colorMode == 0) {
-    ink = mix(vec3(luma), c, u_saturation);
-  } else if (u_colorMode == 1) {
-    ink = nearestPalette(c);
-  } else {
-    ink = mix(u_duoDark, u_duoLight, l);
-  }
+  // Ink color: same exposure gain as the brightness, then saturation, then a lift that
+  // grows with brightness so shadows stay moody and highlights pop against the background.
+  vec3 ink = clamp(c / max(u_expHigh, 0.25), 0.0, 1.0);
+  ink = clamp(mix(vec3(dot(ink, LUMA)), ink, u_saturation), 0.0, 1.0);
+  float m = max(max(ink.r, ink.g), ink.b);
+  vec3 hue = m > 0.001 ? ink / m : vec3(1.0);
+  ink = hue * mix(m, 1.0, LIFT * smoothstep(0.0, 0.85, l));
 
-  outColor = vec4(mix(u_bg, lift(clamp(ink, 0.0, 1.0)), coverage), 1.0);
+  outColor = vec4(mix(u_bg, ink, coverage), 1.0);
 }
 `;

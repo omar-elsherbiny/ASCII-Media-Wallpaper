@@ -2,11 +2,11 @@ import { buildAtlas, GlyphAtlas } from './atlas';
 import {
   AsciiSettings,
   BACKGROUND_RGB,
-  COLOR_MODE_INDEX,
   DEFAULT_ASCII_SETTINGS,
-  MAX_PALETTE,
+  EXPOSURE_SAMPLE_SIZE,
+  TUNING,
 } from './config';
-import { buildPalette, computeGrid, Grid, pickDuotone, Rgb01 } from './math';
+import { chromaBrightness, computeExposure, computeGrid, Exposure, Grid } from './math';
 import { FRAGMENT_SHADER, VERTEX_SHADER } from './shaders';
 
 export interface MaxBox {
@@ -18,11 +18,11 @@ export interface AsciiRendererOptions {
   /** Largest CSS-pixel box the ASCII canvas may fill. */
   getMaxBox: () => MaxBox;
   onGridChange?: (grid: Grid | null) => void;
+  onExposureChange?: (exposure: Exposure | null) => void;
 }
 
 export interface AsciiRenderer {
   setImage(img: HTMLImageElement): void;
-  setPalette(dominant: string | null, palette: string[]): void;
   updateSettings(patch: Partial<AsciiSettings>): void;
   resize(): void;
   clear(): void;
@@ -30,16 +30,17 @@ export interface AsciiRenderer {
 
 const NOOP_RENDERER: AsciiRenderer = {
   setImage() {},
-  setPalette() {},
   updateSettings() {},
   resize() {},
   clear() {},
 };
 
+const IDENTITY_EXPOSURE: Exposure = { low: 0, high: 1 };
+
 const UNIFORM_NAMES = [
   'u_image', 'u_atlas', 'u_cell', 'u_grid', 'u_imageSize', 'u_glyphCount',
-  'u_contrast', 'u_blackFloor', 'u_saturation', 'u_sharpen', 'u_colorMode',
-  'u_palette', 'u_paletteCount', 'u_duoDark', 'u_duoLight', 'u_bg',
+  'u_expLow', 'u_expHigh', 'u_contrast', 'u_blackFloor', 'u_sharpen', 'u_chromaWeight',
+  'u_saturation', 'u_bg',
 ] as const;
 type UniformName = (typeof UNIFORM_NAMES)[number];
 
@@ -83,6 +84,34 @@ function createGlResources(gl: WebGL2RenderingContext): GlResources {
   return { program, vao, imageTex, atlasTex, uniforms };
 }
 
+/** Measure the brightness range a cover uses, from a tiny downscaled copy (well under 1 ms). */
+function measureExposure(img: HTMLImageElement): Exposure {
+  try {
+    const size = EXPOSURE_SAMPLE_SIZE;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return IDENTITY_EXPOSURE;
+
+    ctx.drawImage(img, 0, 0, size, size);
+    const data = ctx.getImageData(0, 0, size, size).data;
+    const values = new Float32Array(size * size);
+    for (let i = 0; i < values.length; i++) {
+      values[i] = chromaBrightness(
+        data[i * 4] / 255,
+        data[i * 4 + 1] / 255,
+        data[i * 4 + 2] / 255,
+        TUNING.chromaWeight
+      );
+    }
+    return computeExposure(values);
+  } catch (error) {
+    console.error('[ascii] could not measure exposure:', error);
+    return IDENTITY_EXPOSURE;
+  }
+}
+
 export function createAsciiRenderer(
   mount: HTMLElement,
   options: AsciiRendererOptions
@@ -107,13 +136,11 @@ export function createAsciiRenderer(
   mount.appendChild(canvas);
 
   const settings: AsciiSettings = { ...DEFAULT_ASCII_SETTINGS };
-  const paletteData = new Float32Array(MAX_PALETTE * 3);
-  let paletteCount = 0;
-  let duotone = pickDuotone([]);
 
   let image: HTMLImageElement | null = null;
   let imageW = 0;
   let imageH = 0;
+  let exposure: Exposure = IDENTITY_EXPOSURE;
   let atlas: GlyphAtlas | null = null;
   let atlasStale = true;
   let grid: Grid | null = null;
@@ -123,11 +150,11 @@ export function createAsciiRenderer(
     return window.devicePixelRatio || 1;
   }
 
-  // The atlas depends only on the physical cell height, so sliders other than cell size reuse it.
+  // The atlas depends on the physical cell height and the ramp style only.
   function ensureAtlas(): GlyphAtlas {
     const cellH = Math.max(6, Math.round(settings.cellSize * dpr()));
-    if (!atlas || atlas.cellH !== cellH) {
-      atlas = buildAtlas(cellH);
+    if (!atlas || atlas.cellH !== cellH || atlas.rampStyle !== settings.rampStyle) {
+      atlas = buildAtlas(cellH, settings.rampStyle);
       atlasStale = true;
     }
     if (atlasStale) {
@@ -205,15 +232,13 @@ export function createAsciiRenderer(
     gl.uniform2f(u.u_grid, g.cols, g.rows);
     gl.uniform2f(u.u_imageSize, imageW, imageH);
     gl.uniform1i(u.u_glyphCount, a.glyphCount);
-    gl.uniform1f(u.u_contrast, settings.contrast);
-    gl.uniform1f(u.u_blackFloor, settings.blackFloor);
+    gl.uniform1f(u.u_expLow, exposure.low);
+    gl.uniform1f(u.u_expHigh, exposure.high);
+    gl.uniform1f(u.u_contrast, TUNING.contrast);
+    gl.uniform1f(u.u_blackFloor, TUNING.blackFloor);
+    gl.uniform1f(u.u_sharpen, TUNING.sharpen);
+    gl.uniform1f(u.u_chromaWeight, TUNING.chromaWeight);
     gl.uniform1f(u.u_saturation, settings.saturation);
-    gl.uniform1f(u.u_sharpen, settings.sharpen);
-    gl.uniform1i(u.u_colorMode, COLOR_MODE_INDEX[settings.colorMode]);
-    gl.uniform3fv(u.u_palette, paletteData);
-    gl.uniform1i(u.u_paletteCount, paletteCount);
-    gl.uniform3f(u.u_duoDark, ...duotone.dark);
-    gl.uniform3f(u.u_duoLight, ...duotone.light);
     gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -244,17 +269,10 @@ export function createAsciiRenderer(
     setImage(img) {
       if (img.naturalWidth === 0 || img.naturalHeight === 0) return;
       image = img;
+      exposure = measureExposure(img);
+      options.onExposureChange?.(exposure);
       uploadImage();
       mount.dataset.hasImage = 'true';
-      scheduleDraw();
-    },
-
-    setPalette(dominant, palette) {
-      const colors: Rgb01[] = buildPalette(dominant, palette, MAX_PALETTE);
-      paletteData.fill(0);
-      colors.forEach((rgb, i) => paletteData.set(rgb, i * 3));
-      paletteCount = colors.length;
-      duotone = pickDuotone(colors);
       scheduleDraw();
     },
 
@@ -272,6 +290,7 @@ export function createAsciiRenderer(
       grid = null;
       mount.dataset.hasImage = 'false';
       options.onGridChange?.(null);
+      options.onExposureChange?.(null);
     },
   };
 }

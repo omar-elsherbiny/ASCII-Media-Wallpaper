@@ -1,8 +1,7 @@
 import {
-  buildPalette,
+  chromaBrightness,
+  computeExposure,
   computeGrid,
-  hexToRgb01,
-  pickDuotone,
   pickEvenRamp,
 } from '../src/ascii/math';
 
@@ -44,23 +43,39 @@ function check(condition: boolean, message: string): void {
   check(sq.cols === 125 && sq.rows === 75, 'square cover fills the height (125x75)');
 }
 
-// colors
+// chromaBrightness
 {
-  const orange = hexToRgb01('#ff8000');
-  check(!!orange && orange[0] === 1 && Math.abs(orange[1] - 128 / 255) < 1e-9, 'parses #rrggbb');
-  const white = hexToRgb01('#fff');
-  check(!!white && white.every((v) => v === 1), 'parses #rgb');
-  check(hexToRgb01('nope') === null, 'rejects invalid hex');
+  check(chromaBrightness(0, 0, 0, 0.35) === 0, 'black stays black');
+  check(Math.abs(chromaBrightness(1, 1, 1, 0.35) - 1) < 1e-9, 'white stays white');
+  const gray = chromaBrightness(0.4, 0.4, 0.4, 0.35);
+  check(Math.abs(gray - 0.4) < 1e-9, 'gray is unchanged by the chroma weight');
+  const red = chromaBrightness(0.8, 0, 0, 0.35);
+  const redLumaOnly = 0.2126 * 0.8;
+  check(red > redLumaOnly * 1.5, 'saturated red is lifted above plain luma');
+}
 
-  const palette = buildPalette('#ff0000', ['#FF0000', '#00ff00', 'bad', '#0000ff'], 3);
-  check(palette.length === 3, 'palette respects max and drops duplicates and invalid');
-  check(palette[0][0] === 1 && palette[0][1] === 0, 'dominant color is first');
+// computeExposure
+{
+  const ramp = (n: number, from: number, to: number): number[] =>
+    Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1));
 
-  const pair = pickDuotone([[0, 0, 0], [1, 0, 0], [0, 0, 1], [0.1, 0.1, 0.1]]);
-  check(pair.dark[2] === 1 && pair.light[0] === 1, 'duotone skips near-black and picks the distinct pair');
-  check(pickDuotone([]).light[0] === 1, 'duotone has an empty fallback');
-  const single = pickDuotone([[0.8, 0.4, 0.2]]);
-  check(single.dark[0] < single.light[0], 'single color gives a dark and light variant');
+  const dark = computeExposure(ramp(1000, 0, 0.15));
+  check(dark.low <= 0.01, 'dark cover keeps a near-zero low');
+  check(Math.abs(dark.high - 0.3) < 1e-9, 'dark cover is lifted (high floors at 0.30)');
+
+  const bright = computeExposure(ramp(1000, 0, 1));
+  check(bright.high <= 0.96 && bright.high > 0.9, 'bright cover high stays below 0.96');
+  check(bright.low <= 0.06, 'bright cover keeps its shadows');
+
+  const flat = computeExposure(ramp(1000, 0.3, 0.33));
+  check(flat.low === 0.14, 'flat mid cover low is capped at 0.14');
+  check(flat.high - flat.low >= 0.28 - 1e-9, 'flat cover keeps a minimum span');
+
+  const empty = computeExposure([]);
+  check(empty.low === 0 && empty.high === 1, 'empty input gives the identity range');
+
+  const black = computeExposure(new Float32Array(500));
+  check(black.low === 0 && Math.abs(black.high - 0.3) < 1e-9, 'pure black does not divide by zero');
 }
 
 console.log('ASCII HELPER TESTS PASSED');

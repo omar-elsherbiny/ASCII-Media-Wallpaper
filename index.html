@@ -7,33 +7,30 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main id="stage" class="stage" data-state="stopped" data-enabled="true">
+  <main id="stage" class="stage" data-state="stopped" data-enabled="true" data-debug="false" data-caption="true">
     <div class="ambient-glow" aria-hidden="true"></div>
 
     <!-- Center stage: the WebGL2 ASCII canvas is added to #ascii-mount by src/ascii/renderer.ts -->
-    <section class="ascii-frame" aria-label="ASCII artwork">
-      <header class="bar bar--top">
-        <span class="status">
-          <span class="status-dot" aria-hidden="true"></span>
-          <span id="playback-state">stopped</span>
-        </span>
-        <span id="progress-pct" class="mono-dim">t --.--%</span>
-      </header>
-
+    <section class="ascii-stage" aria-label="ASCII artwork">
       <div id="ascii-mount" class="ascii-mount" data-has-image="false">
         <span class="ascii-placeholder">ascii canvas stage</span>
       </div>
 
-      <footer class="bar bar--bottom">
-        <div class="track">
-          <div id="track-title" class="track-title">—</div>
-          <div id="track-artist" class="track-artist">—</div>
-        </div>
-        <span id="timeline-clock" class="mono-dim">--:-- / --:--</span>
-      </footer>
+      <p class="caption">
+        <span class="caption-track">
+          <span id="track-title" class="caption-title">—</span>
+          <span class="caption-sep">·</span>
+          <span id="track-artist">—</span>
+        </span>
+        <span class="caption-time">
+          <span id="progress-pct">t --.--%</span>
+          <span class="caption-sep">·</span>
+          <span id="timeline-clock">--:-- / --:--</span>
+        </span>
+      </p>
     </section>
 
-    <!-- Side testing dock: base cover, ColorThief vertical palette, and raw API data -->
+    <!-- Debug dock (Wallpaper Engine property "Show Debug Panel"): base cover, palette, raw API data -->
     <aside class="debug-dock" aria-label="Media inspector">
       <div class="inspector-group">
         <div class="panel-heading">
@@ -41,12 +38,10 @@
           <span id="ctl-grid" class="mono-dim">—</span>
         </div>
         <dl class="kv">
-          <dt>colorMode</dt><dd id="ctl-colorMode-val">rgb</dd>
+          <dt>rampStyle</dt><dd id="ctl-rampStyle-val">code</dd>
           <dt>cellSize</dt><dd id="ctl-cellSize-val">10</dd>
-          <dt>contrast</dt><dd id="ctl-contrast-val">1.25</dd>
-          <dt>blackFloor</dt><dd id="ctl-blackFloor-val">0.07</dd>
-          <dt>saturation</dt><dd id="ctl-saturation-val">1.35</dd>
-          <dt>sharpen</dt><dd id="ctl-sharpen-val">0.45</dd>
+          <dt>saturation</dt><dd id="ctl-saturation-val">1.25</dd>
+          <dt>exposure</dt><dd id="ctl-exposure-val">—</dd>
         </dl>
       </div>
 

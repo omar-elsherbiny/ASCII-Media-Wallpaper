@@ -1,48 +1,52 @@
-// Tunable ASCII settings and constants. Edit the defaults here to change the look.
+// ASCII look. User-facing settings come from Wallpaper Engine (project.json).
+// Everything in TUNING is a fixed, hand-tuned value that works across very different covers.
 
-export type AsciiColorMode = 'rgb' | 'palette' | 'duotone';
+export type AsciiRampStyle = 'code' | 'classic' | 'minimal';
 
 export interface AsciiSettings {
   /** Cell height in CSS pixels. Width follows the font advance. */
   cellSize: number;
-  /** S-curve strength. 1 = off, above 1 = more contrast. */
-  contrast: number;
-  /** Luminance below this value becomes empty space (0 to 1). */
-  blackFloor: number;
-  /** Color saturation in 'rgb' mode. 1 = original, 0 = gray. */
+  /** Color saturation. 1 = original, 0 = black and white. */
   saturation: number;
-  /** Unsharp-mask strength applied before the glyph lookup. */
-  sharpen: number;
-  colorMode: AsciiColorMode;
+  /** Glyph set used for the brightness ramp (temporary, for comparing styles). */
+  rampStyle: AsciiRampStyle;
 }
 
 export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   cellSize: 10,
-  contrast: 1.25,
-  blackFloor: 0.07,
-  saturation: 1.35,
-  sharpen: 0.45,
-  colorMode: 'rgb',
+  saturation: 1.25,
+  rampStyle: 'code',
 };
 
-// Must match the integer constants in the fragment shader.
-export const COLOR_MODE_INDEX: Record<AsciiColorMode, number> = {
-  rgb: 0,
-  palette: 1,
-  duotone: 2,
-};
+export const TUNING = {
+  /** S-curve strength after exposure. 1 = off. */
+  contrast: 1.22,
+  /** Normalized brightness below this becomes empty space. */
+  blackFloor: 0.04,
+  /** Unsharp-mask strength against the 4 neighbor cells. */
+  sharpen: 0.4,
+  /** Share of max(r, g, b) mixed into brightness, so saturated reds and blues are not dim. */
+  chromaWeight: 0.35,
+} as const;
 
 // Same color as the `.ascii-mount` CSS background (#040406).
 export const BACKGROUND_RGB: readonly [number, number, number] = [4 / 255, 4 / 255, 6 / 255];
 
-// Shader palette uniform size. Must match `u_palette[8]` in the fragment shader.
-export const MAX_PALETTE = 8;
+// Candidate glyphs per style. The atlas measures real ink coverage and keeps evenly spaced ones.
+// Slashes and brackets are left out of 'code' because they form diagonal stripes on smooth areas.
+export const RAMP_CANDIDATES: Record<AsciiRampStyle, string> = {
+  code: " .'`^,:;i!~+_-?1tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
+  classic: ' .,:;i1tfLCG08@',
+  minimal: ' .:-=+*#%@',
+};
 
-// Number of distinct glyphs kept in the atlas after ink-density sorting.
-export const RAMP_LEVELS = 20;
-
-// Candidate glyphs. The atlas measures real ink coverage and keeps an evenly spaced subset.
-export const GLYPH_CANDIDATES =
-  " .'`^\",:;Il!i><~+_-?][}{1)(|/\\tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$";
+export const RAMP_LEVELS: Record<AsciiRampStyle, number> = {
+  code: 20,
+  classic: 15,
+  minimal: 10,
+};
 
 export const FONT_STACK = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+
+/** Side length of the scratch canvas used to measure a cover's brightness range. */
+export const EXPOSURE_SAMPLE_SIZE = 96;

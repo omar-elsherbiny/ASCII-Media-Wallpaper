@@ -1,5 +1,5 @@
 :root {
-  --bg: #070709;
+  --bg: #040406;
   --surface: #0c0c10;
   --panel: rgba(10, 10, 14, 0.82);
   --border: rgba(255, 255, 255, 0.14);
@@ -7,7 +7,6 @@
   --text-dim: rgba(255, 255, 255, 0.48);
   --primary-color: #3a4a6b;
   --secondary-color: #1f2433;
-  --ascii-size: min(64vh, 52vw, 640px);
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
 }
 
@@ -36,19 +35,25 @@ body {
   height: 100%;
   display: grid;
   place-items: center;
-  transition: opacity 0.45s ease;
+  transition: opacity 0.6s ease;
 }
 
-/* shortcut: keep visible while inspecting API data; restore opacity: 0 on stopped for final build */
-.stage[data-state="stopped"],
-.stage[data-enabled="false"] {
+/* Nothing playing (or Media Integration off): fade to a clean dark screen. */
+.stage[data-debug="false"][data-state="stopped"],
+.stage[data-debug="false"][data-enabled="false"] {
+  opacity: 0;
+}
+
+/* Debug panel open: stay readable while stopped so the API values can be inspected. */
+.stage[data-debug="true"][data-state="stopped"],
+.stage[data-debug="true"][data-enabled="false"] {
   opacity: 0.72;
 }
 
 .ambient-glow {
   position: absolute;
-  width: calc(var(--ascii-size) * 1.65);
-  height: calc(var(--ascii-size) * 1.65);
+  width: 90vmin;
+  height: 90vmin;
   border-radius: 50%;
   background: radial-gradient(
     circle at 42% 45%,
@@ -67,16 +72,15 @@ body {
   opacity: 0.16;
 }
 
-/* Center ASCII Masterpiece Frame */
-.ascii-frame {
+/* Center stage: borderless ASCII art plus an optional one-line caption. */
+.ascii-stage {
   position: relative;
   z-index: 1;
   width: max-content;
   display: flex;
   flex-direction: column;
-  background: var(--panel);
-  border: 1px solid var(--border);
-  backdrop-filter: blur(10px);
+  align-items: center;
+  gap: 10px;
 }
 
 .ascii-mount {
@@ -85,6 +89,11 @@ body {
   display: grid;
   place-items: center;
   overflow: hidden;
+  transition: opacity 0.6s ease;
+}
+
+.stage[data-state="paused"] .ascii-mount {
+  opacity: 0.45;
 }
 
 /* The canvas sets its own size (whole physical-pixel cells). Empty state is a fixed square. */
@@ -102,6 +111,13 @@ body {
   display: none;
 }
 
+.ascii-placeholder {
+  font-size: 11px;
+  letter-spacing: 0.08em;
+  text-transform: lowercase;
+  color: var(--text-dim);
+}
+
 /* Shown when WebGL2 or the shaders fail. Details are in the console. */
 .ascii-mount[data-status="unavailable"] .ascii-placeholder {
   font-size: 0;
@@ -112,76 +128,44 @@ body {
   font-size: 11px;
 }
 
-.ascii-placeholder {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: lowercase;
-  color: var(--text-dim);
-}
-
-.bar {
+/* width: 0 + min-width: 100% keeps a long title from widening the stage past the canvas. */
+.caption {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   gap: 16px;
-  padding: 10px 14px;
-  font-size: 11px;
-  letter-spacing: 0.04em;
-}
-
-.bar--top {
-  border-bottom: 1px solid var(--border);
-}
-
-.bar--bottom {
-  border-top: 1px solid var(--border);
-}
-
-.status {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  text-transform: lowercase;
-}
-
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--primary-color);
-  transition: opacity 0.3s ease;
-}
-
-.stage[data-state="paused"] .status-dot,
-.stage[data-state="stopped"] .status-dot {
-  opacity: 0.35;
-}
-
-.track {
-  /* width: 0 + flex-grow keeps long titles from widening the frame past the canvas */
-  flex: 1 1 auto;
   width: 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
+  min-width: 100%;
+  font-size: 11px;
+  letter-spacing: 0.06em;
+  color: var(--text-dim);
+  transition: opacity 0.6s ease;
 }
 
-.track-title,
-.track-artist {
-  white-space: nowrap;
+.stage[data-caption="false"] .caption {
+  display: none;
+}
+
+.caption-track {
+  min-width: 0;
   overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
 }
 
-.track-title {
-  font-size: 12px;
+.caption-title {
   color: var(--text);
 }
 
-.track-artist {
-  font-size: 11px;
-  color: var(--text-dim);
+.caption-time {
+  flex-shrink: 0;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.caption-sep {
+  opacity: 0.5;
+  margin: 0 0.35em;
 }
 
 .mono-dim {
@@ -190,7 +174,7 @@ body {
   white-space: nowrap;
 }
 
-/* Right-side testing dock (base image + ColorThief vertical swatches + API inspector) */
+/* Right-side debug dock (Wallpaper Engine property "Show Debug Panel"). */
 .debug-dock {
   position: fixed;
   top: 16px;
@@ -206,6 +190,10 @@ body {
   display: flex;
   flex-direction: column;
   gap: 12px;
+}
+
+.stage[data-debug="false"] .debug-dock {
+  display: none;
 }
 
 .dock-preview {
@@ -242,16 +230,10 @@ body {
   max-width: 100%;
   max-height: 220px;
   object-fit: contain;
-  transition: opacity 0.35s ease, filter 0.35s ease;
 }
 
 .cover-wrap[data-has-cover="false"] .cover {
   display: none;
-}
-
-.stage[data-state="paused"] .cover {
-  opacity: 0.5;
-  filter: saturate(0.55);
 }
 
 .cover-empty {
@@ -317,37 +299,6 @@ body {
   color: var(--text-dim);
   border-bottom: 1px solid var(--border);
   padding-bottom: 4px;
-}
-
-.ctl-row {
-  display: grid;
-  grid-template-columns: 76px 1fr 40px;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-}
-
-.ctl-row label {
-  color: var(--text-dim);
-}
-
-.ctl-row output {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.ctl-row input[type="range"] {
-  width: 100%;
-  accent-color: var(--primary-color);
-}
-
-.ctl-row select {
-  grid-column: 2 / 4;
-  background: var(--surface);
-  color: var(--text);
-  border: 1px solid var(--border);
-  font: inherit;
-  padding: 3px 6px;
 }
 
 .kv {

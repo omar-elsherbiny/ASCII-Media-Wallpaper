@@ -1,55 +1,73 @@
-import type { AsciiColorMode, AsciiSettings } from './ascii/config';
+import type { AsciiRampStyle, AsciiSettings } from './ascii/config';
 import type { AsciiRenderer } from './ascii/renderer';
 import { requireEl } from './dom';
 
-const PCT_KEYS = ['contrast', 'blackFloor', 'saturation', 'sharpen'] as const;
+const RAMP_STYLES: readonly AsciiRampStyle[] = ['code', 'classic', 'minimal'];
 
-export function bindAsciiControls(renderer: AsciiRenderer, initial: AsciiSettings): void {
+/**
+ * Wallpaper Engine sidebar properties (project.json) -> renderer and page layout.
+ * Never add <select> or <input> elements to index.html: they crash Wallpaper Engine's browser.
+ */
+export function bindAsciiControls(
+  renderer: AsciiRenderer,
+  stage: HTMLElement,
+  initial: AsciiSettings
+): void {
   const current: AsciiSettings = { ...initial };
   const readouts = {
-    colorMode: requireEl<HTMLElement>('#ctl-colorMode-val'),
+    rampStyle: requireEl<HTMLElement>('#ctl-rampStyle-val'),
     cellSize: requireEl<HTMLElement>('#ctl-cellSize-val'),
-    contrast: requireEl<HTMLElement>('#ctl-contrast-val'),
-    blackFloor: requireEl<HTMLElement>('#ctl-blackFloor-val'),
     saturation: requireEl<HTMLElement>('#ctl-saturation-val'),
-    sharpen: requireEl<HTMLElement>('#ctl-sharpen-val'),
   };
 
   function syncReadouts(): void {
-    readouts.colorMode.textContent = current.colorMode;
+    readouts.rampStyle.textContent = current.rampStyle;
     readouts.cellSize.textContent = String(current.cellSize);
-    readouts.contrast.textContent = current.contrast.toFixed(2);
-    readouts.blackFloor.textContent = current.blackFloor.toFixed(2);
     readouts.saturation.textContent = current.saturation.toFixed(2);
-    readouts.sharpen.textContent = current.sharpen.toFixed(2);
   }
 
+  stage.dataset.debug = 'false';
+  stage.dataset.caption = 'true';
   syncReadouts();
 
   window.wallpaperPropertyListener = {
     applyUserProperties(props) {
       const patch: Partial<AsciiSettings> = {};
 
-      const mode = props.colorMode?.value;
-      if (mode === 'rgb' || mode === 'palette' || mode === 'duotone') {
-        patch.colorMode = mode as AsciiColorMode;
-      }
-
       const cell = Number(props.cellSize?.value);
       if (Number.isFinite(cell) && cell >= 5 && cell <= 20) {
         patch.cellSize = Math.round(cell);
       }
 
-      for (const key of PCT_KEYS) {
-        const raw = Number(props[key]?.value);
-        if (Number.isFinite(raw)) patch[key] = raw / 100;
+      const saturation = Number(props.saturation?.value);
+      if (Number.isFinite(saturation)) {
+        patch.saturation = Math.min(2, Math.max(0, saturation / 100));
+      }
+
+      const ramp = props.rampStyle?.value;
+      if (typeof ramp === 'string' && (RAMP_STYLES as readonly string[]).includes(ramp)) {
+        patch.rampStyle = ramp as AsciiRampStyle;
+      }
+
+      // The debug dock and caption change how much room the ASCII art gets.
+      let layoutChanged = false;
+      const debug = props.showDebug?.value;
+      if (typeof debug === 'boolean') {
+        stage.dataset.debug = String(debug);
+        layoutChanged = true;
+      }
+      const caption = props.showCaption?.value;
+      if (typeof caption === 'boolean') {
+        stage.dataset.caption = String(caption);
+        layoutChanged = true;
       }
 
       if (Object.keys(patch).length > 0) {
         Object.assign(current, patch);
-        syncReadouts();
         renderer.updateSettings(patch);
+        syncReadouts();
       }
+      if (layoutChanged) renderer.resize();
     },
   };
 }
