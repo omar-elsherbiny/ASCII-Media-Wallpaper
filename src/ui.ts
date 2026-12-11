@@ -216,6 +216,9 @@ export function createUI(): UI {
 
     stage.dataset.enabled = String(state.status.enabled !== false);
     stage.dataset.state = state.playback.state;
+    ascii.setPlaying(
+      state.status.enabled !== false && state.playback.state === 'playing'
+    );
 
     title.textContent = state.properties.title || '—';
     artist.textContent =

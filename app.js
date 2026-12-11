@@ -144,7 +144,10 @@
   var DEFAULT_ASCII_SETTINGS = {
     cellSize: 10,
     saturation: 1.25,
-    rampStyle: "code"
+    rampStyle: "code",
+    bloom: 0.55,
+    fisheye: 0.22,
+    vhs: 0.35
   };
   var TUNING = {
     /** S-curve strength after exposure. 1 = off. */
@@ -271,6 +274,144 @@
     };
   }
 
+  // src/ascii/postShaders.ts
+  var BLOOM_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+uniform sampler2D u_tex;
+uniform vec2 u_outSize; // destination FBO size in pixels
+uniform vec2 u_dir;     // blur step in UV units (either horizontal or vertical)
+uniform int u_extract;  // 1 on first pass to threshold bright ASCII glyphs
+
+out vec4 outColor;
+
+const float WEIGHTS[5] = float[5](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
+
+vec3 sampleInput(vec2 uv) {
+  vec3 c = texture(u_tex, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+  if (u_extract == 1) {
+    float peak = max(max(c.r, c.g), c.b);
+    float mask = smoothstep(0.24, 0.82, peak);
+    return c * mask;
+  }
+  return c;
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_outSize;
+  vec3 sum = sampleInput(uv) * WEIGHTS[0];
+  for (int i = 1; i < 5; i++) {
+    vec2 offset = u_dir * float(i);
+    sum += sampleInput(uv + offset) * WEIGHTS[i];
+    sum += sampleInput(uv - offset) * WEIGHTS[i];
+  }
+  outColor = vec4(sum, 1.0);
+}
+`;
+  var COMPOSITE_FRAGMENT_SHADER = `#version 300 es
+precision highp float;
+
+uniform sampler2D u_ascii;
+uniform sampler2D u_bloom;
+uniform vec2 u_resolution;
+uniform float u_time;
+uniform float u_bloomStrength;
+uniform float u_fisheye;
+uniform float u_vhs;
+uniform vec3 u_bg;
+
+// Future Part 3 hooks (default 0.0 until audio/mouse pass is wired)
+uniform float u_audioBass;
+uniform float u_audioEnergy;
+uniform vec2 u_mouse;
+
+out vec4 outColor;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+float vhsNoise(vec2 p) {
+  vec2 i = floor(p);
+  vec2 f = fract(p);
+  vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(
+    mix(hash12(i), hash12(i + vec2(1.0, 0.0)), u.x),
+    mix(hash12(i + vec2(0.0, 1.0)), hash12(i + vec2(1.0, 1.0)), u.x),
+    u.y
+  );
+}
+
+void main() {
+  vec2 uv = gl_FragCoord.xy / u_resolution;
+  vec2 centered = uv * 2.0 - 1.0;
+  float r2 = dot(centered, centered);
+
+  // 1. Subtle CRT barrel fisheye
+  float k = u_fisheye * 0.16;
+  vec2 fishUv = centered * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
+
+  // Curved glass boundary mask so edges outside [0, 1] fall cleanly to u_bg
+  vec2 edge = smoothstep(vec2(0.0), vec2(0.010), fishUv) *
+              smoothstep(vec2(1.0), vec2(0.990), fishUv);
+  float inside = edge.x * edge.y;
+
+  // 2. Subtle VHS horizontal tape wave + rare sweeping crease (inspired by Cats_Are_Liquid)
+  float vhsAmp = u_vhs * (1.0 + u_audioBass * 0.35);
+  float tickTime = floor(u_time * 24.0);
+  float wave = (
+    sin(fishUv.y * 42.0 + u_time * 3.1) * 0.45 +
+    (vhsNoise(vec2(fishUv.y * 85.0, tickTime)) - 0.5)
+  ) * 0.0017 * vhsAmp;
+
+  float creaseGate = smoothstep(0.955, 1.0, sin(fishUv.y * 5.0 - u_time * 1.15));
+  float crease = (vhsNoise(vec2(fishUv.y * 120.0, floor(u_time * 30.0))) - 0.5) *
+                 0.0065 * creaseGate * vhsAmp;
+
+  vec2 sampleUv = vec2(fishUv.x + wave + crease, fishUv.y);
+
+  // 3. Subtle horizontal + radial RGB chromatic fringe
+  float fringe = (0.0010 + 0.0018 * r2) * vhsAmp;
+  vec3 col;
+  if (fringe > 0.00001) {
+    col.r = texture(u_ascii, clamp(sampleUv + vec2(fringe, 0.0), 0.0, 1.0)).r;
+    col.g = texture(u_ascii, clamp(sampleUv, 0.0, 1.0)).g;
+    col.b = texture(u_ascii, clamp(sampleUv - vec2(fringe, 0.0), 0.0, 1.0)).b;
+  } else {
+    col = texture(u_ascii, clamp(sampleUv, 0.0, 1.0)).rgb;
+  }
+
+  // 4. Phosphor bloom (cached half-res texture)
+  if (u_bloomStrength > 0.001) {
+    vec3 bloom = texture(u_bloom, clamp(fishUv, 0.0, 1.0)).rgb;
+    col += bloom * (u_bloomStrength * (0.85 + u_audioEnergy * 0.25));
+  }
+
+  // 5. Fine analog film grain + gentle AC beat hum
+  if (u_vhs > 0.001) {
+    float grain = (hash12(gl_FragCoord.xy + fract(u_time * 60.0) * 173.0) - 0.5) * 0.042 * u_vhs;
+    float acBeat = 1.0 + sin(fishUv.y * 11.0 + u_time * 4.2) * 0.016 * u_vhs;
+    col = col * acBeat + grain;
+  }
+
+  // 6. Subtle glass tube sheen & edge vignette
+  vec2 sheenCenter = vec2(0.20, 0.84) + u_mouse * 0.04;
+  float sheenDist = length((fishUv - sheenCenter) * vec2(0.95, 1.75));
+  float glassSheen = pow(max(0.0, 1.0 - sheenDist), 3.0) * 0.032 * (0.3 + 0.7 * u_fisheye);
+  col += vec3(0.75, 0.85, 1.0) * glassSheen;
+
+  float vigCurve = fishUv.x * fishUv.y * (1.0 - fishUv.x) * (1.0 - fishUv.y) * 16.0;
+  float vigAmount = 0.14 + 0.24 * u_fisheye + 0.08 * u_vhs;
+  float vig = mix(1.0, pow(clamp(vigCurve, 0.0, 1.0), 0.35), vigAmount);
+  col *= vig;
+
+  col = mix(u_bg, max(col, vec3(0.0)), inside);
+  outColor = vec4(col, 1.0);
+}
+`;
+
   // src/ascii/shaders.ts
   var VERTEX_SHADER = `#version 300 es
 // Full-screen triangle from gl_VertexID, so no vertex buffer is needed.
@@ -370,6 +511,8 @@ void main() {
   var NOOP_RENDERER = {
     setImage() {
     },
+    setPlaying() {
+    },
     updateSettings() {
     },
     resize() {
@@ -378,7 +521,7 @@ void main() {
     }
   };
   var IDENTITY_EXPOSURE = { low: 0, high: 1 };
-  var UNIFORM_NAMES = [
+  var ASCII_UNIFORMS = [
     "u_image",
     "u_atlas",
     "u_cell",
@@ -394,6 +537,20 @@ void main() {
     "u_saturation",
     "u_bg"
   ];
+  var BLOOM_UNIFORMS = ["u_tex", "u_outSize", "u_dir", "u_extract"];
+  var COMP_UNIFORMS = [
+    "u_ascii",
+    "u_bloom",
+    "u_resolution",
+    "u_time",
+    "u_bloomStrength",
+    "u_fisheye",
+    "u_vhs",
+    "u_bg",
+    "u_audioBass",
+    "u_audioEnergy",
+    "u_mouse"
+  ];
   function compile(gl, type, source) {
     const shader = gl.createShader(type);
     if (!shader) throw new Error("Could not create shader");
@@ -404,22 +561,68 @@ void main() {
     }
     return shader;
   }
-  function createGlResources(gl) {
+  function linkProgram(gl, vert, fragSource, uniformNames) {
     const program = gl.createProgram();
     if (!program) throw new Error("Could not create program");
-    gl.attachShader(program, compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER));
-    gl.attachShader(program, compile(gl, gl.FRAGMENT_SHADER, FRAGMENT_SHADER));
+    const frag = compile(gl, gl.FRAGMENT_SHADER, fragSource);
+    gl.attachShader(program, vert);
+    gl.attachShader(program, frag);
     gl.linkProgram(program);
+    gl.deleteShader(frag);
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       throw new Error(`Program link failed: ${gl.getProgramInfoLog(program)}`);
     }
+    const uniforms = {};
+    for (const name of uniformNames) {
+      uniforms[name] = gl.getUniformLocation(program, name);
+    }
+    return { program, uniforms };
+  }
+  function createTarget(gl) {
+    const fbo = gl.createFramebuffer();
+    const tex = gl.createTexture();
+    if (!fbo || !tex) throw new Error("Could not create framebuffer");
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    return { fbo, tex, width: 0, height: 0 };
+  }
+  function sizeTarget(gl, target, w, h) {
+    if (target.width === w && target.height === h) return;
+    target.width = w;
+    target.height = h;
+    gl.bindTexture(gl.TEXTURE_2D, target.tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, target.fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, target.tex, 0);
+    if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+      throw new Error("Framebuffer incomplete");
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  }
+  function createGlResources(gl) {
+    const vert = compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
+    const ascii = linkProgram(gl, vert, FRAGMENT_SHADER, ASCII_UNIFORMS);
+    const bloom = linkProgram(gl, vert, BLOOM_FRAGMENT_SHADER, BLOOM_UNIFORMS);
+    const comp = linkProgram(gl, vert, COMPOSITE_FRAGMENT_SHADER, COMP_UNIFORMS);
+    gl.deleteShader(vert);
     const vao = gl.createVertexArray();
     const imageTex = gl.createTexture();
     const atlasTex = gl.createTexture();
     if (!vao || !imageTex || !atlasTex) throw new Error("Could not create GL objects");
-    const uniforms = {};
-    for (const name of UNIFORM_NAMES) uniforms[name] = gl.getUniformLocation(program, name);
-    return { program, vao, imageTex, atlasTex, uniforms };
+    return {
+      vao,
+      imageTex,
+      atlasTex,
+      ascii,
+      bloom,
+      comp,
+      fboAscii: createTarget(gl),
+      fboBloomA: createTarget(gl),
+      fboBloomB: createTarget(gl)
+    };
   }
   function measureExposure(img) {
     try {
@@ -470,7 +673,13 @@ void main() {
     let atlas = null;
     let atlasStale = true;
     let grid = null;
+    let asciiDirty = true;
+    let bloomDirty = true;
+    let playing = false;
+    let rafId = null;
     let drawQueued = false;
+    let lastTimeSec = 0;
+    const startMs = performance.now();
     function dpr() {
       return window.devicePixelRatio || 1;
     }
@@ -479,6 +688,7 @@ void main() {
       if (!atlas || atlas.cellH !== cellH || atlas.rampStyle !== settings.rampStyle) {
         atlas = buildAtlas(cellH, settings.rampStyle);
         atlasStale = true;
+        asciiDirty = true;
       }
       if (atlasStale) {
         gl.activeTexture(gl.TEXTURE1);
@@ -523,24 +733,26 @@ void main() {
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
+        asciiDirty = true;
       }
       canvas.style.width = `${w / ratio}px`;
       canvas.style.height = `${h / ratio}px`;
-      gl.viewport(0, 0, w, h);
+      sizeTarget(gl, res.fboAscii, w, h);
+      const bw = Math.max(1, w >> 1);
+      const bh = Math.max(1, h >> 1);
+      sizeTarget(gl, res.fboBloomA, bw, bh);
+      sizeTarget(gl, res.fboBloomB, bw, bh);
       if (!grid || grid.cols !== next.cols || grid.rows !== next.rows) {
         grid = next;
         options.onGridChange?.(next);
       }
-      return next;
+      return { grid: next, width: w, height: h };
     }
-    function draw() {
-      drawQueued = false;
-      if (!image || gl.isContextLost()) return;
-      const a = ensureAtlas();
-      const g = layout(a);
-      const u = res.uniforms;
-      gl.useProgram(res.program);
-      gl.bindVertexArray(res.vao);
+    function renderAsciiPass(a, g, w, h) {
+      const u = res.ascii.uniforms;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, res.fboAscii.fbo);
+      gl.viewport(0, 0, w, h);
+      gl.useProgram(res.ascii.program);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, res.imageTex);
       gl.activeTexture(gl.TEXTURE1);
@@ -560,13 +772,107 @@ void main() {
       gl.uniform1f(u.u_saturation, settings.saturation);
       gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      asciiDirty = false;
+      bloomDirty = true;
+    }
+    function runBloomStep(srcTex, dst, dx, dy, extract) {
+      const u = res.bloom.uniforms;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
+      gl.viewport(0, 0, dst.width, dst.height);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      gl.uniform1i(u.u_tex, 0);
+      gl.uniform2f(u.u_outSize, dst.width, dst.height);
+      gl.uniform2f(u.u_dir, dx, dy);
+      gl.uniform1i(u.u_extract, extract ? 1 : 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    function renderBloomPass() {
+      const bw = res.fboBloomA.width;
+      const bh = res.fboBloomA.height;
+      gl.useProgram(res.bloom.program);
+      runBloomStep(res.fboAscii.tex, res.fboBloomA, 1.25 / bw, 0, true);
+      runBloomStep(res.fboBloomA.tex, res.fboBloomB, 0, 1.25 / bh, false);
+      runBloomStep(res.fboBloomB.tex, res.fboBloomA, 2.5 / bw, 0, false);
+      runBloomStep(res.fboBloomA.tex, res.fboBloomB, 0, 2.5 / bh, false);
+      bloomDirty = false;
+    }
+    function renderCompositePass(w, h, timeSec) {
+      const u = res.comp.uniforms;
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, w, h);
+      gl.useProgram(res.comp.program);
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, res.fboAscii.tex);
+      gl.activeTexture(gl.TEXTURE1);
+      gl.bindTexture(gl.TEXTURE_2D, res.fboBloomB.tex);
+      gl.uniform1i(u.u_ascii, 0);
+      gl.uniform1i(u.u_bloom, 1);
+      gl.uniform2f(u.u_resolution, w, h);
+      gl.uniform1f(u.u_time, timeSec);
+      gl.uniform1f(u.u_bloomStrength, settings.bloom);
+      gl.uniform1f(u.u_fisheye, settings.fisheye);
+      gl.uniform1f(u.u_vhs, settings.vhs);
+      gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
+      gl.uniform1f(u.u_audioBass, 0);
+      gl.uniform1f(u.u_audioEnergy, 0);
+      gl.uniform2f(u.u_mouse, 0, 0);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    }
+    function drawFrame(now) {
+      if (!image || gl.isContextLost()) return;
+      if (playing) {
+        lastTimeSec = (now - startMs) / 1e3 % 3600;
+      }
+      gl.bindVertexArray(res.vao);
+      const a = ensureAtlas();
+      const { grid: g, width: w, height: h } = layout(a);
+      if (asciiDirty) renderAsciiPass(a, g, w, h);
+      if (bloomDirty && settings.bloom > 0) renderBloomPass();
+      renderCompositePass(w, h, lastTimeSec);
+    }
+    function shouldAnimate() {
+      return Boolean(image) && playing && settings.vhs > 0;
+    }
+    function stopLoop() {
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    }
+    function syncLoop() {
+      if (!shouldAnimate()) {
+        stopLoop();
+        return;
+      }
+      if (rafId !== null) return;
+      const tick = (now) => {
+        drawFrame(now);
+        if (shouldAnimate()) {
+          rafId = requestAnimationFrame(tick);
+        } else {
+          rafId = null;
+        }
+      };
+      rafId = requestAnimationFrame(tick);
     }
     function scheduleDraw() {
-      if (drawQueued || !image) return;
+      if (!image) return;
+      if (shouldAnimate()) {
+        syncLoop();
+        return;
+      }
+      if (drawQueued) return;
       drawQueued = true;
-      requestAnimationFrame(draw);
+      requestAnimationFrame((now) => {
+        drawQueued = false;
+        drawFrame(now);
+      });
     }
-    canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());
+    canvas.addEventListener("webglcontextlost", (event) => {
+      event.preventDefault();
+      stopLoop();
+    });
     canvas.addEventListener("webglcontextrestored", () => {
       try {
         res = createGlResources(gl);
@@ -576,6 +882,8 @@ void main() {
         return;
       }
       atlasStale = true;
+      asciiDirty = true;
+      bloomDirty = true;
       uploadImage();
       scheduleDraw();
     });
@@ -586,11 +894,23 @@ void main() {
         exposure = measureExposure(img);
         options.onExposureChange?.(exposure);
         uploadImage();
+        asciiDirty = true;
+        bloomDirty = true;
         mount.dataset.hasImage = "true";
         scheduleDraw();
       },
+      setPlaying(nextPlaying) {
+        if (playing === nextPlaying) return;
+        playing = nextPlaying;
+        syncLoop();
+      },
       updateSettings(patch) {
+        const asciiChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle;
+        const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
         Object.assign(settings, patch);
+        if (asciiChanged) asciiDirty = true;
+        if (asciiChanged || bloomTurnedOn) bloomDirty = true;
+        syncLoop();
         scheduleDraw();
       },
       resize() {
@@ -599,6 +919,7 @@ void main() {
       clear() {
         image = null;
         grid = null;
+        stopLoop();
         mount.dataset.hasImage = "false";
         options.onGridChange?.(null);
         options.onExposureChange?.(null);
@@ -615,17 +936,29 @@ void main() {
 
   // src/controls.ts
   var RAMP_STYLES = ["code", "classic", "minimal"];
+  var PCT_SLIDERS = [
+    ["saturation", 200],
+    ["bloom", 150],
+    ["fisheye", 100],
+    ["vhs", 100]
+  ];
   function bindAsciiControls(renderer, stage, initial) {
     const current = { ...initial };
     const readouts = {
       rampStyle: requireEl("#ctl-rampStyle-val"),
       cellSize: requireEl("#ctl-cellSize-val"),
-      saturation: requireEl("#ctl-saturation-val")
+      saturation: requireEl("#ctl-saturation-val"),
+      bloom: requireEl("#ctl-bloom-val"),
+      fisheye: requireEl("#ctl-fisheye-val"),
+      vhs: requireEl("#ctl-vhs-val")
     };
     function syncReadouts() {
       readouts.rampStyle.textContent = current.rampStyle;
       readouts.cellSize.textContent = String(current.cellSize);
       readouts.saturation.textContent = current.saturation.toFixed(2);
+      readouts.bloom.textContent = current.bloom.toFixed(2);
+      readouts.fisheye.textContent = current.fisheye.toFixed(2);
+      readouts.vhs.textContent = current.vhs.toFixed(2);
     }
     stage.dataset.debug = "false";
     stage.dataset.caption = "true";
@@ -637,9 +970,11 @@ void main() {
         if (Number.isFinite(cell) && cell >= 5 && cell <= 20) {
           patch.cellSize = Math.round(cell);
         }
-        const saturation = Number(props.saturation?.value);
-        if (Number.isFinite(saturation)) {
-          patch.saturation = Math.min(2, Math.max(0, saturation / 100));
+        for (const [key, maxPct] of PCT_SLIDERS) {
+          const raw = Number(props[key]?.value);
+          if (Number.isFinite(raw)) {
+            patch[key] = Math.min(maxPct, Math.max(0, raw)) / 100;
+          }
         }
         const ramp = props.rampStyle?.value;
         if (typeof ramp === "string" && RAMP_STYLES.includes(ramp)) {
@@ -825,6 +1160,9 @@ void main() {
       activeState = state2;
       stage.dataset.enabled = String(state2.status.enabled !== false);
       stage.dataset.state = state2.playback.state;
+      ascii.setPlaying(
+        state2.status.enabled !== false && state2.playback.state === "playing"
+      );
       title.textContent = state2.properties.title || "\u2014";
       artist.textContent = state2.properties.artist || state2.properties.albumArtist || "\u2014";
       const glowPrimary = safeColor(

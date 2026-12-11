@@ -1,4 +1,4 @@
-// ASCII look. User-facing settings come from Wallpaper Engine (project.json).
+// ASCII and CRT/VHS look. User-facing settings come from Wallpaper Engine (project.json).
 // Everything in TUNING is a fixed, hand-tuned value that works across very different covers.
 
 export type AsciiRampStyle = 'code' | 'classic' | 'minimal';
@@ -10,12 +10,21 @@ export interface AsciiSettings {
   saturation: number;
   /** Glyph set used for the brightness ramp (temporary, for comparing styles). */
   rampStyle: AsciiRampStyle;
+  /** Phosphor bloom strength (0 = off, 0.55 = default, up to 1.5). */
+  bloom: number;
+  /** Subtle CRT barrel fisheye curvature (0 = flat, 0.22 = default, up to 1.0). */
+  fisheye: number;
+  /** Animated VHS grain, tape wave, and RGB fringe (0 = off, 0.35 = default, up to 1.0). */
+  vhs: number;
 }
 
 export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   cellSize: 10,
   saturation: 1.25,
   rampStyle: 'code',
+  bloom: 0.55,
+  fisheye: 0.22,
+  vhs: 0.35,
 };
 
 export const TUNING = {
