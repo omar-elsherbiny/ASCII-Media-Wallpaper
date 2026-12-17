@@ -3,7 +3,6 @@ import { createAsciiRenderer } from './ascii/renderer';
 import { bindAsciiControls } from './controls';
 import { requireEl } from './dom';
 import {
-  FALLBACK_GLOW_COLORS,
   formatTime,
   getLivePosition,
   MediaState,
@@ -11,12 +10,7 @@ import {
   safeColor,
 } from './state';
 
-// Share of the window the ASCII art may fill (width and height).
-const VIEWPORT_FILL = 0.86;
-// With the debug dock open, keep this much free on each side so the art stays centered.
-const DOCK_RESERVED_PX = 392;
-// Height of the one-line caption under the art.
-const CAPTION_RESERVED_PX = 28;
+const HUD_TICK_MIN_MS = 240; // ~4 Hz for smooth in-universe t XX.XX% without excess repaints
 
 function displayValue(value: string | number | boolean | null): string {
   if (value === null || value === '') return '—';
@@ -28,16 +22,11 @@ export interface UI {
 }
 
 export function createUI(): UI {
-  const root = document.documentElement;
   const stage = requireEl<HTMLElement>('#stage');
-  const progressPct = requireEl<HTMLElement>('#progress-pct');
   const coverWrap = requireEl<HTMLElement>('.cover-wrap');
   const cover = requireEl<HTMLImageElement>('#cover');
   const coverRes = requireEl<HTMLElement>('#cover-res');
   const paletteStrip = requireEl<HTMLElement>('#colorthief-palette');
-  const title = requireEl<HTMLElement>('#track-title');
-  const artist = requireEl<HTMLElement>('#track-artist');
-  const clock = requireEl<HTMLElement>('#timeline-clock');
 
   const debug = {
     enabled: requireEl<HTMLElement>('#dbg-enabled'),
@@ -62,18 +51,7 @@ export function createUI(): UI {
 
   const gridReadout = requireEl<HTMLElement>('#ctl-grid');
   const exposureReadout = requireEl<HTMLElement>('#ctl-exposure-val');
-  const ascii = createAsciiRenderer(requireEl<HTMLElement>('#ascii-mount'), {
-    getMaxBox: () => {
-      const debugOn = stage.dataset.debug === 'true';
-      const captionPx = stage.dataset.caption === 'false' ? 0 : CAPTION_RESERVED_PX;
-      const width = debugOn
-        ? window.innerWidth - 2 * DOCK_RESERVED_PX
-        : window.innerWidth * VIEWPORT_FILL;
-      return {
-        width: Math.max(320, width),
-        height: Math.max(240, window.innerHeight * VIEWPORT_FILL - captionPx),
-      };
-    },
+  const ascii = createAsciiRenderer(requireEl<HTMLElement>('#crt-mount'), {
     onGridChange: (grid) => {
       gridReadout.textContent = grid
         ? `${grid.cols}×${grid.rows} (${(grid.cols * grid.rows).toLocaleString()})`
@@ -92,6 +70,7 @@ export function createUI(): UI {
   let activeState: MediaState | null = null;
   let rafId: number | null = null;
   let lastRenderedSrc = '';
+  let lastHudSyncMs = 0;
 
   function setColorRow(el: HTMLElement, hex: string): void {
     const valid = safeColor(hex, '');
@@ -137,7 +116,6 @@ export function createUI(): UI {
     }
   }
 
-  // ColorThief only feeds the debug dock now. The ASCII shader reads the cover directly.
   function extractFromLoadedCover(state: MediaState): void {
     if (!cover.complete || cover.naturalWidth === 0) return;
 
@@ -158,6 +136,15 @@ export function createUI(): UI {
       }
     }
 
+    ascii.setPalette(
+      state.local.colorThiefDominant,
+      state.local.colorThiefPalette,
+      [
+        state.thumbnail.primaryColor,
+        state.thumbnail.secondaryColor,
+        state.thumbnail.tertiaryColor,
+      ].filter(Boolean)
+    );
     ascii.setImage(cover);
     render(state);
   }
@@ -166,20 +153,31 @@ export function createUI(): UI {
     if (activeState) extractFromLoadedCover(activeState);
   });
 
-  function renderTimeline(state: MediaState, now: number): void {
+  function pushTimeline(state: MediaState, now: number): void {
     const { position, duration } = state.timeline;
-    if (duration <= 0) {
-      progressPct.textContent = 't --.--%';
-      clock.textContent = '--:-- / --:--';
+    let progressPct = 't --.--%';
+    let clockText = '--:-- / --:--';
+
+    if (duration > 0) {
+      const pos = getLivePosition(state, now);
+      const pct = (pos / duration) * 100;
+      progressPct = `t ${pct.toFixed(2)}%`;
+      clockText = `${formatTime(pos)} / ${formatTime(duration)}`;
+      debug.timeline.textContent = `${pos.toFixed(1)}s / ${duration.toFixed(1)}s (raw=${position.toFixed(1)}s)`;
+    } else {
       debug.timeline.textContent = `pos=${position}s / dur=${duration}s`;
-      return;
     }
 
-    const pos = getLivePosition(state, now);
-    const pct = (pos / duration) * 100;
-    progressPct.textContent = `t ${pct.toFixed(2)}%`;
-    clock.textContent = `${formatTime(pos)} / ${formatTime(duration)}`;
-    debug.timeline.textContent = `${pos.toFixed(1)}s / ${duration.toFixed(1)}s (raw=${position.toFixed(1)}s)`;
+    const enabled = state.status.enabled !== false;
+    ascii.setHud({
+      hasImage: Boolean(state.thumbnail.src),
+      playing: enabled && state.playback.state === 'playing',
+      paused: enabled && state.playback.state === 'paused',
+      title: state.properties.title,
+      artist: state.properties.artist || state.properties.albumArtist,
+      progressPct,
+      clockText,
+    });
   }
 
   function stopTimelineLoop(): void {
@@ -198,14 +196,17 @@ export function createUI(): UI {
 
     if (!shouldTick) {
       stopTimelineLoop();
-      renderTimeline(state, performance.now());
+      pushTimeline(state, performance.now());
       return;
     }
 
     if (rafId !== null) return;
 
     const tick = (now: number): void => {
-      if (activeState) renderTimeline(activeState, now);
+      if (activeState && now - lastHudSyncMs >= HUD_TICK_MIN_MS) {
+        lastHudSyncMs = now;
+        pushTimeline(activeState, now);
+      }
       rafId = requestAnimationFrame(tick);
     };
     rafId = requestAnimationFrame(tick);
@@ -214,26 +215,13 @@ export function createUI(): UI {
   function render(state: MediaState): void {
     activeState = state;
 
-    stage.dataset.enabled = String(state.status.enabled !== false);
+    const enabled = state.status.enabled !== false;
+    stage.dataset.enabled = String(enabled);
     stage.dataset.state = state.playback.state;
-    ascii.setPlaying(
-      state.status.enabled !== false && state.playback.state === 'playing'
+    ascii.setPlaybackState(
+      enabled && state.playback.state === 'playing',
+      enabled && state.playback.state === 'paused'
     );
-
-    title.textContent = state.properties.title || '—';
-    artist.textContent =
-      state.properties.artist || state.properties.albumArtist || '—';
-
-    const glowPrimary = safeColor(
-      state.thumbnail.primaryColor,
-      FALLBACK_GLOW_COLORS.primary
-    );
-    const glowSecondary = safeColor(
-      state.thumbnail.secondaryColor,
-      FALLBACK_GLOW_COLORS.secondary
-    );
-    root.style.setProperty('--primary-color', glowPrimary);
-    root.style.setProperty('--secondary-color', glowSecondary);
 
     const hasCover = Boolean(state.thumbnail.src);
     coverWrap.dataset.hasCover = String(hasCover);
@@ -281,6 +269,10 @@ export function createUI(): UI {
     setColorRow(debug.localDominant, state.local.colorThiefDominant ?? '');
 
     renderPaletteStrip(state);
+
+    const now = performance.now();
+    lastHudSyncMs = now;
+    pushTimeline(state, now);
     syncTimelineLoop(state);
   }
 

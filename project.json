@@ -10,12 +10,25 @@
 			},
 			"showCaption": {
 				"order": 1,
-				"text": "Show Track Caption",
+				"text": "Show In-Universe Caption",
 				"type": "bool",
 				"value": true
 			},
-			"cellSize": {
+			"paletteMode": {
 				"order": 2,
+				"text": "ColorThief Palette Mode",
+				"type": "combo",
+				"value": "wash-caption",
+				"options": [
+					{ "label": "Off", "value": "off" },
+					{ "label": "Ambient Wash", "value": "wash" },
+					{ "label": "Wash + Caption Swatches", "value": "wash-caption" },
+					{ "label": "Wash + Corner Swatches", "value": "wash-corner" },
+					{ "label": "Corner Swatches Only", "value": "corner" }
+				]
+			},
+			"cellSize": {
+				"order": 3,
 				"text": "Cell Size (px)",
 				"type": "slider",
 				"value": 10,
@@ -24,7 +37,7 @@
 				"editable": true
 			},
 			"saturation": {
-				"order": 3,
+				"order": 4,
 				"text": "Saturation (%, 0 = black and white)",
 				"type": "slider",
 				"value": 125,
@@ -33,7 +46,7 @@
 				"editable": true
 			},
 			"rampStyle": {
-				"order": 4,
+				"order": 5,
 				"text": "ASCII Ramp Style (temporary)",
 				"type": "combo",
 				"value": "code",
@@ -44,7 +57,7 @@
 				]
 			},
 			"bloom": {
-				"order": 5,
+				"order": 6,
 				"text": "Bloom (%)",
 				"type": "slider",
 				"value": 55,
@@ -53,7 +66,7 @@
 				"editable": true
 			},
 			"fisheye": {
-				"order": 6,
+				"order": 7,
 				"text": "Fisheye Curve (%)",
 				"type": "slider",
 				"value": 22,
@@ -62,7 +75,7 @@
 				"editable": true
 			},
 			"vhs": {
-				"order": 7,
+				"order": 8,
 				"text": "VHS Grain & Wave (%)",
 				"type": "slider",
 				"value": 35,
@@ -71,7 +84,7 @@
 				"editable": true
 			},
 			"schemecolor": {
-				"order": 8,
+				"order": 9,
 				"text": "ui_browse_properties_scheme_color",
 				"type": "color",
 				"value": "0 0 0"

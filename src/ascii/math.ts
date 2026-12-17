@@ -1,5 +1,7 @@
 // Pure helpers with no DOM or WebGL access, so they run in the Node unit tests.
 
+export type Rgb01 = [number, number, number];
+
 export interface Glyph {
   ch: string;
   /** Fraction of the cell covered by ink (0 = empty, 1 = solid). */
@@ -9,6 +11,17 @@ export interface Glyph {
 export interface Grid {
   cols: number;
   rows: number;
+}
+
+export interface CoverRect {
+  cols: number;
+  rows: number;
+  width: number;
+  height: number;
+  /** Top-down physical pixel X inside the full-screen canvas. */
+  x: number;
+  /** Top-down physical pixel Y inside the full-screen canvas. */
+  y: number;
 }
 
 export interface Exposure {
@@ -75,6 +88,32 @@ export function computeGrid(
   return { cols, rows };
 }
 
+/**
+ * Compute the centered pixel-snapped cover rect inside the full-screen CRT canvas.
+ * When `rightReservePx > 0` (debug dock open), centers in the unobstructed left space.
+ */
+export function computeCoverRect(
+  viewportW: number,
+  viewportH: number,
+  imageW: number,
+  imageH: number,
+  cellW: number,
+  cellH: number,
+  maxFill: number,
+  rightReservePx: number,
+  captionReservePx: number
+): CoverRect {
+  const usableW = Math.max(cellW, viewportW - rightReservePx);
+  const maxW = Math.max(cellW, usableW * maxFill);
+  const maxH = Math.max(cellH, viewportH * maxFill - captionReservePx);
+  const { cols, rows } = computeGrid(imageW, imageH, cellW, cellH, maxW, maxH);
+  const width = cols * cellW;
+  const height = rows * cellH;
+  const x = Math.max(0, Math.round((usableW - width) / 2));
+  const y = Math.max(0, Math.round((viewportH - captionReservePx - height) / 2));
+  return { cols, rows, width, height, x, y };
+}
+
 /** Brightness that also counts saturated colors. Must match `brightness()` in the shader. */
 export function chromaBrightness(r: number, g: number, b: number, chromaWeight: number): number {
   const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
@@ -84,11 +123,8 @@ export function chromaBrightness(r: number, g: number, b: number, chromaWeight: 
 const MIN_EXPOSURE_SPAN = 0.28;
 
 /**
- * Find the brightness range a cover really uses, so dark covers use the whole ramp
+ * Find the brightness range a cover uses, so dark covers use the whole ramp
  * while black backgrounds stay black.
- * - `low` follows the 5th percentile but never above 0.14 (bright covers keep their shadows).
- * - `high` follows the 98th percentile, kept between 0.30 and 0.96, and at least
- *   `MIN_EXPOSURE_SPAN` above `low` so flat covers do not amplify noise.
  */
 export function computeExposure(brightness: ArrayLike<number>): Exposure {
   const n = brightness.length;
@@ -100,4 +136,96 @@ export function computeExposure(brightness: ArrayLike<number>): Exposure {
   const low = Math.min(0.14, Math.max(0, at(0.05)));
   const high = Math.max(low + MIN_EXPOSURE_SPAN, Math.min(0.96, Math.max(0.3, at(0.98))));
   return { low, high };
+}
+
+export function hexToRgb01(hex: string): Rgb01 | null {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+  if (!match) return null;
+  let digits = match[1];
+  if (digits.length === 3) {
+    digits = digits.split('').map((d) => d + d).join('');
+  }
+  const n = parseInt(digits, 16);
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+const DEFAULT_AMBIENT: [Rgb01, Rgb01, Rgb01] = [
+  [0.14, 0.19, 0.34],
+  [0.09, 0.13, 0.24],
+  [0.07, 0.09, 0.16],
+];
+
+function colorDistance(a: Rgb01, b: Rgb01): number {
+  return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+}
+
+function colorSaturation([r, g, b]: Rgb01): number {
+  const mx = Math.max(r, g, b);
+  const mn = Math.min(r, g, b);
+  return mx > 0.001 ? (mx - mn) / mx : 0;
+}
+
+/**
+ * Pick 3 maximally distinct, visible colors for the full-screen CRT ambient phosphor wash.
+ * Prefers ColorThief vibrant colors, then any ColorThief colors, then WE fallbacks, then slate.
+ */
+export function pickAmbientColors(
+  dominant: string | null,
+  palette: string[],
+  fallbacks: string[] = []
+): [Rgb01, Rgb01, Rgb01] {
+  const seen = new Set<string>();
+  const parsed: Rgb01[] = [];
+
+  const candidates = [
+    ...(dominant ? [dominant] : []),
+    ...palette,
+    ...fallbacks,
+  ];
+  for (const hex of candidates) {
+    const key = hex.trim().toLowerCase();
+    if (seen.has(key)) continue;
+    const rgb = hexToRgb01(key);
+    if (!rgb) continue;
+    seen.add(key);
+    parsed.push(rgb);
+  }
+
+  if (parsed.length === 0) {
+    return [[...DEFAULT_AMBIENT[0]], [...DEFAULT_AMBIENT[1]], [...DEFAULT_AMBIENT[2]]];
+  }
+
+  const vibrant = parsed.filter(
+    (c) => Math.max(...c) >= 0.18 && colorSaturation(c) >= 0.15
+  );
+  const pool = vibrant.length >= 2 ? vibrant : parsed.filter((c) => Math.max(...c) >= 0.12);
+  const source = pool.length > 0 ? pool : parsed;
+
+  const picked: Rgb01[] = [source[0]];
+  const remaining = source.slice(1);
+
+  while (picked.length < 3 && remaining.length > 0) {
+    let bestIdx = 0;
+    let bestMinDist = -1;
+    for (let i = 0; i < remaining.length; i++) {
+      let minDist = Infinity;
+      for (const chosen of picked) {
+        minDist = Math.min(minDist, colorDistance(remaining[i], chosen));
+      }
+      if (minDist > bestMinDist) {
+        bestMinDist = minDist;
+        bestIdx = i;
+      }
+    }
+    picked.push(remaining.splice(bestIdx, 1)[0]);
+  }
+
+  // If the cover is monochromatic (fewer than 3 distinct colors), derive darker harmonic shades.
+  while (picked.length < 3) {
+    const base = picked[0];
+    const scale = picked.length === 1 ? 0.65 : 0.42;
+    picked.push([base[0] * scale, base[1] * scale, base[2] * scale]);
+  }
+
+  return [picked[0], picked[1], picked[2]];
 }

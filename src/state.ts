@@ -93,6 +93,33 @@ export function createInitialState(): MediaState {
   };
 }
 
+/** Wipe track-specific fields when playback ends so stale covers never linger. */
+export function clearTrackState(state: MediaState): void {
+  state.properties.title = '';
+  state.properties.artist = '';
+  state.properties.subTitle = '';
+  state.properties.albumTitle = '';
+  state.properties.albumArtist = '';
+  state.properties.genres = '';
+  state.properties.contentType = '';
+
+  state.thumbnail.src = '';
+  state.thumbnail.primaryColor = '';
+  state.thumbnail.secondaryColor = '';
+  state.thumbnail.tertiaryColor = '';
+  state.thumbnail.textColor = '';
+  state.thumbnail.highContrastColor = '';
+
+  state.timeline.position = 0;
+  state.timeline.duration = 0;
+  state.timeline.updatedAt = 0;
+
+  state.local.naturalWidth = 0;
+  state.local.naturalHeight = 0;
+  state.local.colorThiefDominant = null;
+  state.local.colorThiefPalette = [];
+}
+
 export function safeColor(value: string | undefined, fallback: string): string {
   return typeof value === 'string' && COLOR_HEX_RE.test(value.trim())
     ? value.trim()

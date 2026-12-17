@@ -6,25 +6,36 @@ import {
   EXPOSURE_SAMPLE_SIZE,
   TUNING,
 } from './config';
-import { chromaBrightness, computeExposure, computeGrid, Exposure, Grid } from './math';
+import { createHudOverlay, HudState } from './hudOverlay';
+import {
+  chromaBrightness,
+  computeCoverRect,
+  computeExposure,
+  CoverRect,
+  Exposure,
+  Grid,
+  hexToRgb01,
+  pickAmbientColors,
+  Rgb01,
+} from './math';
 import { BLOOM_FRAGMENT_SHADER, COMPOSITE_FRAGMENT_SHADER } from './postShaders';
 import { FRAGMENT_SHADER, VERTEX_SHADER } from './shaders';
 
-export interface MaxBox {
-  width: number;
-  height: number;
-}
+const VIEWPORT_FILL = 0.84;
+const DOCK_RESERVED_CSS_PX = 388;
+const CAPTION_RESERVED_CSS_PX = 34;
 
 export interface AsciiRendererOptions {
-  /** Largest CSS-pixel box the ASCII canvas may fill. */
-  getMaxBox: () => MaxBox;
   onGridChange?: (grid: Grid | null) => void;
   onExposureChange?: (exposure: Exposure | null) => void;
 }
 
 export interface AsciiRenderer {
   setImage(img: HTMLImageElement): void;
-  setPlaying(playing: boolean): void;
+  setPalette(dominant: string | null, palette: string[], fallbacks?: string[]): void;
+  setHud(hud: Omit<HudState, 'swatches' | 'accent'>): void;
+  setPlaybackState(playing: boolean, paused: boolean): void;
+  setDebugOpen(open: boolean): void;
   updateSettings(patch: Partial<AsciiSettings>): void;
   resize(): void;
   clear(): void;
@@ -32,25 +43,30 @@ export interface AsciiRenderer {
 
 const NOOP_RENDERER: AsciiRenderer = {
   setImage() {},
-  setPlaying() {},
+  setPalette() {},
+  setHud() {},
+  setPlaybackState() {},
+  setDebugOpen() {},
   updateSettings() {},
   resize() {},
   clear() {},
 };
 
 const IDENTITY_EXPOSURE: Exposure = { low: 0, high: 1 };
+const DEFAULT_ACCENT: Rgb01 = [0.42, 0.56, 0.85];
 
 const ASCII_UNIFORMS = [
-  'u_image', 'u_atlas', 'u_cell', 'u_grid', 'u_imageSize', 'u_glyphCount',
-  'u_expLow', 'u_expHigh', 'u_contrast', 'u_blackFloor', 'u_sharpen', 'u_chromaWeight',
-  'u_saturation', 'u_bg',
+  'u_image', 'u_atlas', 'u_resolution', 'u_coverOrigin', 'u_coverSize', 'u_hasImage',
+  'u_coverAlpha', 'u_cell', 'u_grid', 'u_imageSize', 'u_glyphCount', 'u_expLow',
+  'u_expHigh', 'u_contrast', 'u_blackFloor', 'u_sharpen', 'u_chromaWeight',
+  'u_saturation', 'u_washA', 'u_washB', 'u_washC', 'u_washStrength', 'u_bg',
 ] as const;
 
-const BLOOM_UNIFORMS = ['u_tex', 'u_outSize', 'u_dir', 'u_extract'] as const;
+const BLOOM_UNIFORMS = ['u_tex', 'u_hud', 'u_outSize', 'u_dir', 'u_extract'] as const;
 
 const COMP_UNIFORMS = [
-  'u_ascii', 'u_bloom', 'u_resolution', 'u_time', 'u_bloomStrength', 'u_fisheye',
-  'u_vhs', 'u_bg', 'u_audioBass', 'u_audioEnergy', 'u_mouse',
+  'u_ascii', 'u_hud', 'u_bloom', 'u_resolution', 'u_time', 'u_bloomStrength',
+  'u_fisheye', 'u_vhs', 'u_bg', 'u_audioBass', 'u_audioEnergy', 'u_mouse',
 ] as const;
 
 interface ProgramBundle<K extends string> {
@@ -69,10 +85,11 @@ interface GlResources {
   vao: WebGLVertexArrayObject;
   imageTex: WebGLTexture;
   atlasTex: WebGLTexture;
+  hudTex: WebGLTexture;
   ascii: ProgramBundle<(typeof ASCII_UNIFORMS)[number]>;
   bloom: ProgramBundle<(typeof BLOOM_UNIFORMS)[number]>;
   comp: ProgramBundle<(typeof COMP_UNIFORMS)[number]>;
-  fboAscii: RenderTarget;
+  fboScene: RenderTarget;
   fboBloomA: RenderTarget;
   fboBloomB: RenderTarget;
 }
@@ -148,16 +165,24 @@ function createGlResources(gl: WebGL2RenderingContext): GlResources {
   const vao = gl.createVertexArray();
   const imageTex = gl.createTexture();
   const atlasTex = gl.createTexture();
-  if (!vao || !imageTex || !atlasTex) throw new Error('Could not create GL objects');
+  const hudTex = gl.createTexture();
+  if (!vao || !imageTex || !atlasTex || !hudTex) throw new Error('Could not create GL objects');
+
+  gl.bindTexture(gl.TEXTURE_2D, hudTex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
   return {
     vao,
     imageTex,
     atlasTex,
+    hudTex,
     ascii,
     bloom,
     comp,
-    fboAscii: createTarget(gl),
+    fboScene: createTarget(gl),
     fboBloomA: createTarget(gl),
     fboBloomB: createTarget(gl),
   };
@@ -191,6 +216,20 @@ function measureExposure(img: HTMLImageElement): Exposure {
   }
 }
 
+function lerpRgb(cur: Rgb01, dst: Rgb01, alpha: number): boolean {
+  let moved = false;
+  for (let i = 0; i < 3; i++) {
+    const diff = dst[i] - cur[i];
+    if (Math.abs(diff) > 0.002) {
+      cur[i] += diff * alpha;
+      moved = true;
+    } else {
+      cur[i] = dst[i];
+    }
+  }
+  return moved;
+}
+
 export function createAsciiRenderer(
   mount: HTMLElement,
   options: AsciiRendererOptions
@@ -198,7 +237,7 @@ export function createAsciiRenderer(
   mount.dataset.hasImage = 'false';
 
   const canvas = document.createElement('canvas');
-  canvas.className = 'ascii-canvas';
+  canvas.className = 'crt-canvas';
   const glOrNull = canvas.getContext('webgl2', { alpha: false, antialias: false });
 
   let res: GlResources;
@@ -214,6 +253,7 @@ export function createAsciiRenderer(
   const gl: WebGL2RenderingContext = glOrNull;
   mount.appendChild(canvas);
 
+  const hudOverlay = createHudOverlay();
   const settings: AsciiSettings = { ...DEFAULT_ASCII_SETTINGS };
 
   let image: HTMLImageElement | null = null;
@@ -223,12 +263,43 @@ export function createAsciiRenderer(
   let atlas: GlyphAtlas | null = null;
   let atlasStale = true;
   let grid: Grid | null = null;
-
-  let asciiDirty = true;
-  let bloomDirty = true;
+  let debugOpen = false;
   let playing = false;
+  let paused = false;
+
+  // ColorThief ambient state with smooth crossfade between tracks
+  let currentWash: [Rgb01, Rgb01, Rgb01] = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  let targetWash: [Rgb01, Rgb01, Rgb01] = [
+    [0, 0, 0],
+    [0, 0, 0],
+    [0, 0, 0],
+  ];
+  let currentWashStrength = 0;
+  let targetWashStrength = 0;
+  let washTransitioning = false;
+
+  let paletteSwatches: Rgb01[] = [];
+  let hudAccent: Rgb01 = [...DEFAULT_ACCENT];
+  let hudState: Omit<HudState, 'swatches' | 'accent'> = {
+    hasImage: false,
+    playing: false,
+    paused: false,
+    title: '',
+    artist: '',
+    progressPct: 't --.--%',
+    clockText: '--:-- / --:--',
+  };
+
+  let sceneDirty = true;
+  let hudTexDirty = true;
+  let bloomDirty = true;
   let rafId: number | null = null;
   let drawQueued = false;
+  let lastTickMs = performance.now();
   let lastTimeSec = 0;
   const startMs = performance.now();
 
@@ -236,12 +307,29 @@ export function createAsciiRenderer(
     return window.devicePixelRatio || 1;
   }
 
+  function washEnabled(): boolean {
+    return (
+      Boolean(image) &&
+      (settings.paletteMode === 'wash' ||
+        settings.paletteMode === 'wash-caption' ||
+        settings.paletteMode === 'wash-corner')
+    );
+  }
+
+  function updateWashTarget(): void {
+    const nextStrength = washEnabled() ? (paused ? 0.55 : 1.0) : 0.0;
+    if (Math.abs(nextStrength - targetWashStrength) > 0.001) {
+      targetWashStrength = nextStrength;
+      washTransitioning = true;
+    }
+  }
+
   function ensureAtlas(): GlyphAtlas {
     const cellH = Math.max(6, Math.round(settings.cellSize * dpr()));
     if (!atlas || atlas.cellH !== cellH || atlas.rampStyle !== settings.rampStyle) {
       atlas = buildAtlas(cellH, settings.rampStyle);
       atlasStale = true;
-      asciiDirty = true;
+      sceneDirty = true;
     }
     if (atlasStale) {
       gl.activeTexture(gl.TEXTURE1);
@@ -272,38 +360,99 @@ export function createAsciiRenderer(
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
   }
 
-  function layout(a: GlyphAtlas): { grid: Grid; width: number; height: number } {
+  function layout(a: GlyphAtlas): {
+    width: number;
+    height: number;
+    ratio: number;
+    rect: CoverRect | null;
+  } {
     const ratio = dpr();
-    const box = options.getMaxBox();
-    const next = computeGrid(
-      imageW, imageH, a.cellW, a.cellH, box.width * ratio, box.height * ratio
-    );
-    const w = next.cols * a.cellW;
-    const h = next.rows * a.cellH;
+    const w = Math.max(1, Math.round(window.innerWidth * ratio));
+    const h = Math.max(1, Math.round(window.innerHeight * ratio));
+
     if (canvas.width !== w || canvas.height !== h) {
       canvas.width = w;
       canvas.height = h;
-      asciiDirty = true;
+      sceneDirty = true;
     }
-    canvas.style.width = `${w / ratio}px`;
-    canvas.style.height = `${h / ratio}px`;
 
-    sizeTarget(gl, res.fboAscii, w, h);
+    sizeTarget(gl, res.fboScene, w, h);
     const bw = Math.max(1, w >> 1);
     const bh = Math.max(1, h >> 1);
     sizeTarget(gl, res.fboBloomA, bw, bh);
     sizeTarget(gl, res.fboBloomB, bw, bh);
 
-    if (!grid || grid.cols !== next.cols || grid.rows !== next.rows) {
-      grid = next;
-      options.onGridChange?.(next);
+    if (!image) {
+      if (grid !== null) {
+        grid = null;
+        options.onGridChange?.(null);
+      }
+      return { width: w, height: h, ratio, rect: null };
     }
-    return { grid: next, width: w, height: h };
+
+    const rightReserve = debugOpen ? Math.round(DOCK_RESERVED_CSS_PX * ratio) : 0;
+    const captionReserve = settings.showCaption ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
+    const rect = computeCoverRect(
+      w,
+      h,
+      imageW,
+      imageH,
+      a.cellW,
+      a.cellH,
+      VIEWPORT_FILL,
+      rightReserve,
+      captionReserve
+    );
+
+    if (!grid || grid.cols !== rect.cols || grid.rows !== rect.rows) {
+      grid = { cols: rect.cols, rows: rect.rows };
+      options.onGridChange?.(grid);
+      sceneDirty = true;
+    }
+
+    return { width: w, height: h, ratio, rect };
   }
 
-  function renderAsciiPass(a: GlyphAtlas, g: Grid, w: number, h: number): void {
+  function syncHudTexture(
+    w: number,
+    h: number,
+    ratio: number,
+    rect: CoverRect | null
+  ): void {
+    const repainted = hudOverlay.paint(
+      w,
+      h,
+      ratio,
+      rect,
+      {
+        ...hudState,
+        hasImage: Boolean(image),
+        swatches: paletteSwatches,
+        accent: hudAccent,
+      },
+      settings.showCaption,
+      settings.paletteMode,
+      settings.saturation
+    );
+    if (repainted || hudTexDirty) {
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, res.hudTex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, hudOverlay.canvas);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+      hudTexDirty = false;
+      bloomDirty = true;
+    }
+  }
+
+  function renderScenePass(
+    a: GlyphAtlas,
+    w: number,
+    h: number,
+    rect: CoverRect | null
+  ): void {
     const u = res.ascii.uniforms;
-    gl.bindFramebuffer(gl.FRAMEBUFFER, res.fboAscii.fbo);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, res.fboScene.fbo);
     gl.viewport(0, 0, w, h);
     gl.useProgram(res.ascii.program);
 
@@ -314,9 +463,21 @@ export function createAsciiRenderer(
 
     gl.uniform1i(u.u_image, 0);
     gl.uniform1i(u.u_atlas, 1);
+    gl.uniform2f(u.u_resolution, w, h);
+    if (rect) {
+      // Convert top-down physical Y into WebGL bottom-up gl_FragCoord origin.
+      gl.uniform2i(u.u_coverOrigin, rect.x, h - rect.y - rect.height);
+      gl.uniform2i(u.u_coverSize, rect.width, rect.height);
+      gl.uniform1i(u.u_hasImage, 1);
+    } else {
+      gl.uniform2i(u.u_coverOrigin, 0, 0);
+      gl.uniform2i(u.u_coverSize, 0, 0);
+      gl.uniform1i(u.u_hasImage, 0);
+    }
+    gl.uniform1f(u.u_coverAlpha, paused ? 0.45 : 1.0);
     gl.uniform2i(u.u_cell, a.cellW, a.cellH);
-    gl.uniform2f(u.u_grid, g.cols, g.rows);
-    gl.uniform2f(u.u_imageSize, imageW, imageH);
+    gl.uniform2f(u.u_grid, rect ? rect.cols : 1, rect ? rect.rows : 1);
+    gl.uniform2f(u.u_imageSize, Math.max(1, imageW), Math.max(1, imageH));
     gl.uniform1i(u.u_glyphCount, a.glyphCount);
     gl.uniform1f(u.u_expLow, exposure.low);
     gl.uniform1f(u.u_expHigh, exposure.high);
@@ -325,10 +486,14 @@ export function createAsciiRenderer(
     gl.uniform1f(u.u_sharpen, TUNING.sharpen);
     gl.uniform1f(u.u_chromaWeight, TUNING.chromaWeight);
     gl.uniform1f(u.u_saturation, settings.saturation);
+    gl.uniform3f(u.u_washA, ...currentWash[0]);
+    gl.uniform3f(u.u_washB, ...currentWash[1]);
+    gl.uniform3f(u.u_washC, ...currentWash[2]);
+    gl.uniform1f(u.u_washStrength, currentWashStrength);
     gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
-    asciiDirty = false;
+    sceneDirty = false;
     bloomDirty = true;
   }
 
@@ -344,7 +509,10 @@ export function createAsciiRenderer(
     gl.viewport(0, 0, dst.width, dst.height);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, srcTex);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, res.hudTex);
     gl.uniform1i(u.u_tex, 0);
+    gl.uniform1i(u.u_hud, 2);
     gl.uniform2f(u.u_outSize, dst.width, dst.height);
     gl.uniform2f(u.u_dir, dx, dy);
     gl.uniform1i(u.u_extract, extract ? 1 : 0);
@@ -355,8 +523,7 @@ export function createAsciiRenderer(
     const bw = res.fboBloomA.width;
     const bh = res.fboBloomA.height;
     gl.useProgram(res.bloom.program);
-    // Two separable passes (narrow then wide) give a soft phosphor halo at half resolution.
-    runBloomStep(res.fboAscii.tex, res.fboBloomA, 1.25 / bw, 0, true);
+    runBloomStep(res.fboScene.tex, res.fboBloomA, 1.25 / bw, 0, true);
     runBloomStep(res.fboBloomA.tex, res.fboBloomB, 0, 1.25 / bh, false);
     runBloomStep(res.fboBloomB.tex, res.fboBloomA, 2.5 / bw, 0, false);
     runBloomStep(res.fboBloomA.tex, res.fboBloomB, 0, 2.5 / bh, false);
@@ -370,12 +537,15 @@ export function createAsciiRenderer(
     gl.useProgram(res.comp.program);
 
     gl.activeTexture(gl.TEXTURE0);
-    gl.bindTexture(gl.TEXTURE_2D, res.fboAscii.tex);
+    gl.bindTexture(gl.TEXTURE_2D, res.fboScene.tex);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, res.fboBloomB.tex);
+    gl.activeTexture(gl.TEXTURE2);
+    gl.bindTexture(gl.TEXTURE_2D, res.hudTex);
 
     gl.uniform1i(u.u_ascii, 0);
     gl.uniform1i(u.u_bloom, 1);
+    gl.uniform1i(u.u_hud, 2);
     gl.uniform2f(u.u_resolution, w, h);
     gl.uniform1f(u.u_time, timeSec);
     gl.uniform1f(u.u_bloomStrength, settings.bloom);
@@ -389,23 +559,46 @@ export function createAsciiRenderer(
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
+  function advanceWashTransition(dtSec: number): void {
+    if (!washTransitioning) return;
+    const alpha = 1 - Math.exp(-Math.min(0.1, Math.max(0.001, dtSec)) * 5);
+    let moved = false;
+    for (let i = 0; i < 3; i++) {
+      if (lerpRgb(currentWash[i], targetWash[i], alpha)) moved = true;
+    }
+    const sDiff = targetWashStrength - currentWashStrength;
+    if (Math.abs(sDiff) > 0.002) {
+      currentWashStrength += sDiff * alpha;
+      moved = true;
+    } else {
+      currentWashStrength = targetWashStrength;
+    }
+    washTransitioning = moved;
+    sceneDirty = true;
+  }
+
   function drawFrame(now: number): void {
-    if (!image || gl.isContextLost()) return;
-    if (playing) {
+    if (gl.isContextLost()) return;
+    const dtSec = (now - lastTickMs) / 1000;
+    lastTickMs = now;
+    if (playing && image) {
       lastTimeSec = ((now - startMs) / 1000) % 3600;
     }
 
+    advanceWashTransition(dtSec);
+
     gl.bindVertexArray(res.vao);
     const a = ensureAtlas();
-    const { grid: g, width: w, height: h } = layout(a);
+    const { width: w, height: h, ratio, rect } = layout(a);
 
-    if (asciiDirty) renderAsciiPass(a, g, w, h);
+    syncHudTexture(w, h, ratio, rect);
+    if (sceneDirty) renderScenePass(a, w, h, rect);
     if (bloomDirty && settings.bloom > 0) renderBloomPass();
     renderCompositePass(w, h, lastTimeSec);
   }
 
   function shouldAnimate(): boolean {
-    return Boolean(image) && playing && settings.vhs > 0;
+    return (Boolean(image) && playing && settings.vhs > 0) || washTransitioning;
   }
 
   function stopLoop(): void {
@@ -422,6 +615,7 @@ export function createAsciiRenderer(
     }
     if (rafId !== null) return;
 
+    lastTickMs = performance.now();
     const tick = (now: number): void => {
       drawFrame(now);
       if (shouldAnimate()) {
@@ -434,7 +628,6 @@ export function createAsciiRenderer(
   }
 
   function scheduleDraw(): void {
-    if (!image) return;
     if (shouldAnimate()) {
       syncLoop();
       return;
@@ -461,7 +654,8 @@ export function createAsciiRenderer(
       return;
     }
     atlasStale = true;
-    asciiDirty = true;
+    hudTexDirty = true;
+    sceneDirty = true;
     bloomDirty = true;
     uploadImage();
     scheduleDraw();
@@ -474,43 +668,106 @@ export function createAsciiRenderer(
       exposure = measureExposure(img);
       options.onExposureChange?.(exposure);
       uploadImage();
-      asciiDirty = true;
+      updateWashTarget();
+      sceneDirty = true;
       bloomDirty = true;
       mount.dataset.hasImage = 'true';
       scheduleDraw();
     },
 
-    setPlaying(nextPlaying) {
-      if (playing === nextPlaying) return;
+    setPalette(dominant, palette, fallbacks = []) {
+      targetWash = pickAmbientColors(dominant, palette, fallbacks);
+      const allHex = [...(dominant ? [dominant] : []), ...palette, ...fallbacks];
+      const swatches: Rgb01[] = [];
+      const seen = new Set<string>();
+      for (const hex of allHex) {
+        const key = hex.trim().toLowerCase();
+        if (seen.has(key)) continue;
+        const rgb = hexToRgb01(key);
+        if (!rgb) continue;
+        seen.add(key);
+        swatches.push(rgb);
+        if (swatches.length === 6) break;
+      }
+      paletteSwatches = swatches;
+      hudAccent = targetWash[0] ? [...targetWash[0]] : [...DEFAULT_ACCENT];
+      // Snap colors when fading up from an empty screen so they don't wash through gray.
+      if (currentWashStrength <= 0.005) {
+        currentWash = [[...targetWash[0]], [...targetWash[1]], [...targetWash[2]]];
+      }
+      if (washEnabled()) {
+        washTransitioning = true;
+        updateWashTarget();
+      }
+      scheduleDraw();
+    },
+
+    setHud(hud) {
+      hudState = { ...hud };
+      scheduleDraw();
+    },
+
+    setPlaybackState(nextPlaying, nextPaused) {
+      if (playing === nextPlaying && paused === nextPaused) return;
+      const pauseChanged = paused !== nextPaused;
       playing = nextPlaying;
+      paused = nextPaused;
+      if (pauseChanged) sceneDirty = true;
+      updateWashTarget();
       syncLoop();
+      scheduleDraw();
+    },
+
+    setDebugOpen(open) {
+      if (debugOpen === open) return;
+      debugOpen = open;
+      sceneDirty = true;
+      scheduleDraw();
     },
 
     updateSettings(patch) {
-      const asciiChanged =
+      const sceneChanged =
         (patch.cellSize !== undefined && patch.cellSize !== settings.cellSize) ||
         (patch.saturation !== undefined && patch.saturation !== settings.saturation) ||
-        (patch.rampStyle !== undefined && patch.rampStyle !== settings.rampStyle);
+        (patch.rampStyle !== undefined && patch.rampStyle !== settings.rampStyle) ||
+        (patch.showCaption !== undefined && patch.showCaption !== settings.showCaption) ||
+        (patch.paletteMode !== undefined && patch.paletteMode !== settings.paletteMode);
       const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
 
       Object.assign(settings, patch);
-      if (asciiChanged) asciiDirty = true;
-      if (asciiChanged || bloomTurnedOn) bloomDirty = true;
+      if (sceneChanged) sceneDirty = true;
+      if (sceneChanged || bloomTurnedOn) bloomDirty = true;
+      updateWashTarget();
       syncLoop();
       scheduleDraw();
     },
 
     resize() {
+      sceneDirty = true;
       scheduleDraw();
     },
 
     clear() {
       image = null;
       grid = null;
-      stopLoop();
+      paletteSwatches = [];
+      hudAccent = [...DEFAULT_ACCENT];
+      hudState = {
+        hasImage: false,
+        playing: false,
+        paused: false,
+        title: '',
+        artist: '',
+        progressPct: 't --.--%',
+        clockText: '--:-- / --:--',
+      };
+      updateWashTarget();
+      sceneDirty = true;
+      bloomDirty = true;
       mount.dataset.hasImage = 'false';
       options.onGridChange?.(null);
       options.onExposureChange?.(null);
+      scheduleDraw();
     },
   };
 }

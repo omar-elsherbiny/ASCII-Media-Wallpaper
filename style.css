@@ -5,8 +5,6 @@
   --border: rgba(255, 255, 255, 0.14);
   --text: rgba(255, 255, 255, 0.92);
   --text-dim: rgba(255, 255, 255, 0.48);
-  --primary-color: #3a4a6b;
-  --secondary-color: #1f2433;
   --font-mono: "JetBrains Mono", "Cascadia Mono", Consolas, monospace;
 }
 
@@ -19,7 +17,8 @@
 }
 
 html,
-body {
+body,
+.stage {
   width: 100%;
   height: 100%;
   overflow: hidden;
@@ -29,143 +28,34 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.stage {
-  position: relative;
+/* Full-screen unified CRT WebGL2 canvas */
+.crt-mount {
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  display: grid;
+  place-items: center;
+}
+
+.crt-canvas {
+  display: block;
   width: 100%;
   height: 100%;
-  display: grid;
-  place-items: center;
-  transition: opacity 0.6s ease;
 }
 
-/* Nothing playing (or Media Integration off): fade to a clean dark screen. */
-.stage[data-debug="false"][data-state="stopped"],
-.stage[data-debug="false"][data-enabled="false"] {
-  opacity: 0;
-}
-
-/* Debug panel open: stay readable while stopped so the API values can be inspected. */
-.stage[data-debug="true"][data-state="stopped"],
-.stage[data-debug="true"][data-enabled="false"] {
-  opacity: 0.72;
-}
-
-.ambient-glow {
-  position: absolute;
-  width: 90vmin;
-  height: 90vmin;
-  border-radius: 50%;
-  background: radial-gradient(
-    circle at 42% 45%,
-    var(--primary-color) 0%,
-    var(--secondary-color) 38%,
-    transparent 70%
-  );
-  filter: blur(84px);
-  opacity: 0.4;
-  transition: opacity 0.6s ease;
-  pointer-events: none;
-}
-
-.stage[data-state="paused"] .ambient-glow,
-.stage[data-state="stopped"] .ambient-glow {
-  opacity: 0.16;
-}
-
-/* Center stage: borderless ASCII art plus an optional one-line caption. */
-.ascii-stage {
-  position: relative;
-  z-index: 1;
-  width: max-content;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-}
-
-.ascii-mount {
-  position: relative;
-  background: #040406; /* keep in sync with BACKGROUND_RGB in src/ascii/config.ts */
-  display: grid;
-  place-items: center;
-  overflow: hidden;
-  transition: opacity 0.6s ease;
-}
-
-.stage[data-state="paused"] .ascii-mount {
-  opacity: 0.45;
-}
-
-/* The canvas sets its own size (whole physical-pixel cells). Empty state is a fixed square. */
-.ascii-mount[data-has-image="false"] {
-  width: 320px;
-  height: 320px;
-}
-
-.ascii-canvas {
-  display: block;
-}
-
-.ascii-mount[data-has-image="false"] .ascii-canvas,
-.ascii-mount[data-has-image="true"] .ascii-placeholder {
+.crt-fallback {
   display: none;
-}
-
-.ascii-placeholder {
   font-size: 11px;
   letter-spacing: 0.08em;
-  text-transform: lowercase;
   color: var(--text-dim);
 }
 
-/* Shown when WebGL2 or the shaders fail. Details are in the console. */
-.ascii-mount[data-status="unavailable"] .ascii-placeholder {
-  font-size: 0;
-}
-
-.ascii-mount[data-status="unavailable"] .ascii-placeholder::after {
-  content: "ascii renderer unavailable (see console)";
-  font-size: 11px;
-}
-
-/* width: 0 + min-width: 100% keeps a long title from widening the stage past the canvas. */
-.caption {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 16px;
-  width: 0;
-  min-width: 100%;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  color: var(--text-dim);
-  transition: opacity 0.6s ease;
-}
-
-.stage[data-caption="false"] .caption {
+.crt-mount[data-status="unavailable"] .crt-canvas {
   display: none;
 }
 
-.caption-track {
-  min-width: 0;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-}
-
-.caption-title {
-  color: var(--text);
-}
-
-.caption-time {
-  flex-shrink: 0;
-  white-space: nowrap;
-  font-variant-numeric: tabular-nums;
-}
-
-.caption-sep {
-  opacity: 0.5;
-  margin: 0 0.35em;
+.crt-mount[data-status="unavailable"] .crt-fallback {
+  display: block;
 }
 
 .mono-dim {

@@ -7,28 +7,11 @@
   <link rel="stylesheet" href="style.css" />
 </head>
 <body>
-  <main id="stage" class="stage" data-state="stopped" data-enabled="true" data-debug="false" data-caption="true">
-    <div class="ambient-glow" aria-hidden="true"></div>
-
-    <!-- Center stage: the WebGL2 ASCII canvas is added to #ascii-mount by src/ascii/renderer.ts -->
-    <section class="ascii-stage" aria-label="ASCII artwork">
-      <div id="ascii-mount" class="ascii-mount" data-has-image="false">
-        <span class="ascii-placeholder">ascii canvas stage</span>
-      </div>
-
-      <p class="caption">
-        <span class="caption-track">
-          <span id="track-title" class="caption-title">—</span>
-          <span class="caption-sep">·</span>
-          <span id="track-artist">—</span>
-        </span>
-        <span class="caption-time">
-          <span id="progress-pct">t --.--%</span>
-          <span class="caption-sep">·</span>
-          <span id="timeline-clock">--:-- / --:--</span>
-        </span>
-      </p>
-    </section>
+  <main id="stage" class="stage" data-state="stopped" data-enabled="true" data-debug="false">
+    <!-- Full-screen unified CRT WebGL2 canvas mounted by src/ascii/renderer.ts -->
+    <div id="crt-mount" class="crt-mount" data-has-image="false">
+      <span class="crt-fallback">ascii renderer unavailable (see console)</span>
+    </div>
 
     <!-- Debug dock (Wallpaper Engine property "Show Debug Panel"): base cover, palette, raw API data -->
     <aside class="debug-dock" aria-label="Media inspector">
@@ -38,6 +21,7 @@
           <span id="ctl-grid" class="mono-dim">—</span>
         </div>
         <dl class="kv">
+          <dt>paletteMode</dt><dd id="ctl-paletteMode-val">wash-caption</dd>
           <dt>rampStyle</dt><dd id="ctl-rampStyle-val">code</dd>
           <dt>cellSize</dt><dd id="ctl-cellSize-val">10</dd>
           <dt>saturation</dt><dd id="ctl-saturation-val">1.25</dd>

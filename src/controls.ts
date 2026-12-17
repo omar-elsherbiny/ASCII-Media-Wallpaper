@@ -1,8 +1,15 @@
-import type { AsciiRampStyle, AsciiSettings } from './ascii/config';
+import type { AsciiRampStyle, AsciiSettings, PaletteMode } from './ascii/config';
 import type { AsciiRenderer } from './ascii/renderer';
 import { requireEl } from './dom';
 
 const RAMP_STYLES: readonly AsciiRampStyle[] = ['code', 'classic', 'minimal'];
+const PALETTE_MODES: readonly PaletteMode[] = [
+  'off',
+  'wash',
+  'wash-caption',
+  'wash-corner',
+  'corner',
+];
 
 const PCT_SLIDERS = [
   ['saturation', 200],
@@ -22,6 +29,7 @@ export function bindAsciiControls(
 ): void {
   const current: AsciiSettings = { ...initial };
   const readouts = {
+    paletteMode: requireEl<HTMLElement>('#ctl-paletteMode-val'),
     rampStyle: requireEl<HTMLElement>('#ctl-rampStyle-val'),
     cellSize: requireEl<HTMLElement>('#ctl-cellSize-val'),
     saturation: requireEl<HTMLElement>('#ctl-saturation-val'),
@@ -31,6 +39,7 @@ export function bindAsciiControls(
   };
 
   function syncReadouts(): void {
+    readouts.paletteMode.textContent = current.paletteMode;
     readouts.rampStyle.textContent = current.rampStyle;
     readouts.cellSize.textContent = String(current.cellSize);
     readouts.saturation.textContent = current.saturation.toFixed(2);
@@ -40,7 +49,6 @@ export function bindAsciiControls(
   }
 
   stage.dataset.debug = 'false';
-  stage.dataset.caption = 'true';
   syncReadouts();
 
   window.wallpaperPropertyListener = {
@@ -64,17 +72,23 @@ export function bindAsciiControls(
         patch.rampStyle = ramp as AsciiRampStyle;
       }
 
-      // The debug dock and caption change how much room the ASCII art gets.
-      let layoutChanged = false;
+      const paletteMode = props.paletteMode?.value;
+      if (
+        typeof paletteMode === 'string' &&
+        (PALETTE_MODES as readonly string[]).includes(paletteMode)
+      ) {
+        patch.paletteMode = paletteMode as PaletteMode;
+      }
+
+      const caption = props.showCaption?.value;
+      if (typeof caption === 'boolean') {
+        patch.showCaption = caption;
+      }
+
       const debug = props.showDebug?.value;
       if (typeof debug === 'boolean') {
         stage.dataset.debug = String(debug);
-        layoutChanged = true;
-      }
-      const caption = props.showCaption?.value;
-      if (typeof caption === 'boolean') {
-        stage.dataset.caption = String(caption);
-        layoutChanged = true;
+        renderer.setDebugOpen(debug);
       }
 
       if (Object.keys(patch).length > 0) {
@@ -82,7 +96,6 @@ export function bindAsciiControls(
         renderer.updateSettings(patch);
         syncReadouts();
       }
-      if (layoutChanged) renderer.resize();
     },
   };
 }

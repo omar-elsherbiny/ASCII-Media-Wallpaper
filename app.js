@@ -1,10 +1,6 @@
 "use strict";
 (() => {
   // src/state.ts
-  var FALLBACK_GLOW_COLORS = {
-    primary: "#3a4a6b",
-    secondary: "#1f2433"
-  };
   var COLOR_HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
   function createInitialState() {
     return {
@@ -43,6 +39,28 @@
       }
     };
   }
+  function clearTrackState(state2) {
+    state2.properties.title = "";
+    state2.properties.artist = "";
+    state2.properties.subTitle = "";
+    state2.properties.albumTitle = "";
+    state2.properties.albumArtist = "";
+    state2.properties.genres = "";
+    state2.properties.contentType = "";
+    state2.thumbnail.src = "";
+    state2.thumbnail.primaryColor = "";
+    state2.thumbnail.secondaryColor = "";
+    state2.thumbnail.tertiaryColor = "";
+    state2.thumbnail.textColor = "";
+    state2.thumbnail.highContrastColor = "";
+    state2.timeline.position = 0;
+    state2.timeline.duration = 0;
+    state2.timeline.updatedAt = 0;
+    state2.local.naturalWidth = 0;
+    state2.local.naturalHeight = 0;
+    state2.local.colorThiefDominant = null;
+    state2.local.colorThiefPalette = [];
+  }
   function safeColor(value, fallback) {
     return typeof value === "string" && COLOR_HEX_RE.test(value.trim()) ? value.trim() : fallback;
   }
@@ -68,6 +86,7 @@
   }
 
   // src/media.ts
+  var STOP_CLEAR_DELAY_MS = 350;
   function mapPlaybackState(rawState) {
     const api = window.wallpaperMediaIntegration;
     if (!api) return "stopped";
@@ -79,8 +98,31 @@
     return typeof value === "string" ? value : "";
   }
   function registerMediaListeners(state2, onChange) {
+    let clearTimer = null;
+    function cancelPendingClear() {
+      if (clearTimer !== null) {
+        clearTimeout(clearTimer);
+        clearTimer = null;
+      }
+    }
+    function scheduleClear() {
+      if (clearTimer !== null) return;
+      clearTimer = setTimeout(() => {
+        clearTimer = null;
+        if (state2.playback.state === "stopped" || state2.status.enabled === false) {
+          clearTrackState(state2);
+          onChange();
+        }
+      }, STOP_CLEAR_DELAY_MS);
+    }
     function onStatus(event) {
-      state2.status.enabled = Boolean(event?.enabled);
+      const enabled = Boolean(event?.enabled);
+      state2.status.enabled = enabled;
+      if (!enabled) {
+        scheduleClear();
+      } else if (state2.playback.state !== "stopped") {
+        cancelPendingClear();
+      }
       onChange();
     }
     function onProperties(event) {
@@ -106,6 +148,11 @@
       }
       state2.playback.rawState = raw;
       state2.playback.state = next;
+      if (next === "stopped") {
+        scheduleClear();
+      } else {
+        cancelPendingClear();
+      }
       onChange();
     }
     function onThumbnail(event) {
@@ -116,7 +163,9 @@
       state2.thumbnail.tertiaryColor = asString(event.tertiaryColor);
       state2.thumbnail.textColor = asString(event.textColor);
       state2.thumbnail.highContrastColor = asString(event.highContrastColor);
-      if (!state2.thumbnail.src) {
+      if (state2.thumbnail.src) {
+        cancelPendingClear();
+      } else {
         state2.local.naturalWidth = 0;
         state2.local.naturalHeight = 0;
         state2.local.colorThiefDominant = null;
@@ -145,6 +194,8 @@
     cellSize: 10,
     saturation: 1.25,
     rampStyle: "code",
+    paletteMode: "wash-caption",
+    showCaption: true,
     bloom: 0.55,
     fisheye: 0.22,
     vhs: 0.35
@@ -213,6 +264,17 @@
     );
     return { cols, rows };
   }
+  function computeCoverRect(viewportW, viewportH, imageW, imageH, cellW, cellH, maxFill, rightReservePx, captionReservePx) {
+    const usableW = Math.max(cellW, viewportW - rightReservePx);
+    const maxW = Math.max(cellW, usableW * maxFill);
+    const maxH = Math.max(cellH, viewportH * maxFill - captionReservePx);
+    const { cols, rows } = computeGrid(imageW, imageH, cellW, cellH, maxW, maxH);
+    const width = cols * cellW;
+    const height = rows * cellH;
+    const x = Math.max(0, Math.round((usableW - width) / 2));
+    const y = Math.max(0, Math.round((viewportH - captionReservePx - height) / 2));
+    return { cols, rows, width, height, x, y };
+  }
   function chromaBrightness(r, g, b, chromaWeight) {
     const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     return luma + (Math.max(r, g, b) - luma) * chromaWeight;
@@ -226,6 +288,77 @@
     const low = Math.min(0.14, Math.max(0, at(0.05)));
     const high = Math.max(low + MIN_EXPOSURE_SPAN, Math.min(0.96, Math.max(0.3, at(0.98))));
     return { low, high };
+  }
+  function hexToRgb01(hex) {
+    const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(hex.trim());
+    if (!match) return null;
+    let digits = match[1];
+    if (digits.length === 3) {
+      digits = digits.split("").map((d) => d + d).join("");
+    }
+    const n = parseInt(digits, 16);
+    return [(n >> 16 & 255) / 255, (n >> 8 & 255) / 255, (n & 255) / 255];
+  }
+  var DEFAULT_AMBIENT = [
+    [0.14, 0.19, 0.34],
+    [0.09, 0.13, 0.24],
+    [0.07, 0.09, 0.16]
+  ];
+  function colorDistance(a, b) {
+    return Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  }
+  function colorSaturation([r, g, b]) {
+    const mx = Math.max(r, g, b);
+    const mn = Math.min(r, g, b);
+    return mx > 1e-3 ? (mx - mn) / mx : 0;
+  }
+  function pickAmbientColors(dominant, palette, fallbacks = []) {
+    const seen = /* @__PURE__ */ new Set();
+    const parsed = [];
+    const candidates = [
+      ...dominant ? [dominant] : [],
+      ...palette,
+      ...fallbacks
+    ];
+    for (const hex of candidates) {
+      const key = hex.trim().toLowerCase();
+      if (seen.has(key)) continue;
+      const rgb = hexToRgb01(key);
+      if (!rgb) continue;
+      seen.add(key);
+      parsed.push(rgb);
+    }
+    if (parsed.length === 0) {
+      return [[...DEFAULT_AMBIENT[0]], [...DEFAULT_AMBIENT[1]], [...DEFAULT_AMBIENT[2]]];
+    }
+    const vibrant = parsed.filter(
+      (c) => Math.max(...c) >= 0.18 && colorSaturation(c) >= 0.15
+    );
+    const pool = vibrant.length >= 2 ? vibrant : parsed.filter((c) => Math.max(...c) >= 0.12);
+    const source = pool.length > 0 ? pool : parsed;
+    const picked = [source[0]];
+    const remaining = source.slice(1);
+    while (picked.length < 3 && remaining.length > 0) {
+      let bestIdx = 0;
+      let bestMinDist = -1;
+      for (let i = 0; i < remaining.length; i++) {
+        let minDist = Infinity;
+        for (const chosen of picked) {
+          minDist = Math.min(minDist, colorDistance(remaining[i], chosen));
+        }
+        if (minDist > bestMinDist) {
+          bestMinDist = minDist;
+          bestIdx = i;
+        }
+      }
+      picked.push(remaining.splice(bestIdx, 1)[0]);
+    }
+    while (picked.length < 3) {
+      const base = picked[0];
+      const scale = picked.length === 1 ? 0.65 : 0.42;
+      picked.push([base[0] * scale, base[1] * scale, base[2] * scale]);
+    }
+    return [picked[0], picked[1], picked[2]];
   }
 
   // src/ascii/atlas.ts
@@ -274,22 +407,163 @@
     };
   }
 
+  // src/ascii/hudOverlay.ts
+  function applySaturation([r, g, b], saturation) {
+    const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    const clamp = (v) => Math.min(1, Math.max(0, v));
+    return [
+      clamp(luma + (r - luma) * saturation),
+      clamp(luma + (g - luma) * saturation),
+      clamp(luma + (b - luma) * saturation)
+    ];
+  }
+  function toCssRgb(rgb, alpha = 1) {
+    const r = Math.round(rgb[0] * 255);
+    const g = Math.round(rgb[1] * 255);
+    const b = Math.round(rgb[2] * 255);
+    return alpha < 1 ? `rgba(${r}, ${g}, ${b}, ${alpha})` : `rgb(${r}, ${g}, ${b})`;
+  }
+  function truncateText(ctx, text, maxWidth) {
+    if (maxWidth <= 0) return "";
+    if (ctx.measureText(text).width <= maxWidth) return text;
+    const ellipsis = "\u2026";
+    let lo = 0;
+    let hi = text.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (ctx.measureText(text.slice(0, mid) + ellipsis).width <= maxWidth) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return lo > 0 ? text.slice(0, lo) + ellipsis : "";
+  }
+  function createHudOverlay() {
+    const canvas = document.createElement("canvas");
+    const ctxOrNull = canvas.getContext("2d");
+    if (!ctxOrNull) throw new Error("2D canvas is unavailable for HUD overlay");
+    const ctx = ctxOrNull;
+    let lastKey = "";
+    function paint(width, height, dpr, rect, hud, showCaption, paletteMode, saturation) {
+      if (canvas.width !== width || canvas.height !== height) {
+        canvas.width = width;
+        canvas.height = height;
+        lastKey = "";
+      }
+      const swatchKey = hud.swatches.slice(0, 6).map((c) => c.map((v) => Math.round(v * 255)).join(",")).join(";");
+      const nextKey = hud.hasImage ? [
+        width,
+        height,
+        dpr,
+        rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "",
+        hud.playing ? "1" : "0",
+        hud.paused ? "1" : "0",
+        hud.title,
+        hud.artist,
+        hud.progressPct,
+        hud.clockText,
+        showCaption ? "1" : "0",
+        paletteMode,
+        saturation.toFixed(2),
+        swatchKey
+      ].join("|") : `${width}|${height}|empty`;
+      if (nextKey === lastKey) return false;
+      lastKey = nextKey;
+      ctx.clearRect(0, 0, width, height);
+      if (!hud.hasImage) return true;
+      const dimAlpha = hud.paused ? 0.52 : 1;
+      if (showCaption && rect) {
+        const fontPx = Math.round(11 * dpr);
+        ctx.font = `${fontPx}px ${FONT_STACK}`;
+        ctx.textBaseline = "middle";
+        const y = rect.y + rect.height + Math.round(16 * dpr);
+        const leftX = rect.x;
+        const rightX = rect.x + rect.width;
+        const timeStr = `${hud.progressPct} \xB7 ${hud.clockText}`;
+        const timeW = ctx.measureText(timeStr).width;
+        ctx.fillStyle = `rgba(182, 190, 210, ${0.68 * dimAlpha})`;
+        ctx.textAlign = "right";
+        ctx.fillText(timeStr, rightX, y);
+        let rightReserve = timeW + 14 * dpr;
+        if (paletteMode === "wash-caption" && hud.swatches.length > 0) {
+          const count = Math.min(5, hud.swatches.length);
+          const swW = Math.round(10 * dpr);
+          const swH = Math.round(6 * dpr);
+          const swGap = Math.round(3 * dpr);
+          const totalSwW = count * swW + (count - 1) * swGap;
+          const startX = rightX - timeW - Math.round(12 * dpr) - totalSwW;
+          if (startX > leftX + 80 * dpr) {
+            for (let i = 0; i < count; i++) {
+              const c = applySaturation(hud.swatches[i], saturation);
+              ctx.fillStyle = toCssRgb(c, 0.9 * dimAlpha);
+              ctx.fillRect(startX + i * (swW + swGap), y - swH / 2, swW, swH);
+            }
+            rightReserve += totalSwW + 14 * dpr;
+          }
+        }
+        const dotR = 2.6 * dpr;
+        const dotX = leftX + dotR;
+        const accent = applySaturation(hud.accent, saturation);
+        ctx.fillStyle = toCssRgb(accent, (hud.paused ? 0.4 : 0.95) * dimAlpha);
+        ctx.beginPath();
+        ctx.arc(dotX, y, dotR, 0, Math.PI * 2);
+        ctx.fill();
+        const textX = leftX + dotR * 2 + Math.round(8 * dpr);
+        const maxTrackW = Math.max(0, rightX - rightReserve - textX);
+        const titleText = hud.title || "\u2014";
+        const artistText = hud.artist ? ` \xB7 ${hud.artist}` : "";
+        ctx.textAlign = "left";
+        const titleShown = truncateText(ctx, titleText, maxTrackW);
+        ctx.fillStyle = `rgba(236, 240, 248, ${0.92 * dimAlpha})`;
+        ctx.fillText(titleShown, textX, y);
+        if (artistText && titleShown === titleText) {
+          const titleW = ctx.measureText(titleShown).width;
+          const artistShown = truncateText(ctx, artistText, maxTrackW - titleW);
+          if (artistShown) {
+            ctx.fillStyle = `rgba(176, 184, 206, ${0.56 * dimAlpha})`;
+            ctx.fillText(artistShown, textX + titleW, y);
+          }
+        }
+      }
+      if ((paletteMode === "wash-corner" || paletteMode === "corner") && hud.swatches.length > 0) {
+        const count = Math.min(6, hud.swatches.length);
+        const swW = Math.round(14 * dpr);
+        const swH = Math.round(7 * dpr);
+        const swGap = Math.round(4 * dpr);
+        const x0 = Math.round(width * 0.035);
+        const y0 = Math.round(height * 0.965) - swH;
+        for (let i = 0; i < count; i++) {
+          const c = applySaturation(hud.swatches[i], saturation);
+          ctx.fillStyle = toCssRgb(c, 0.9 * dimAlpha);
+          ctx.fillRect(x0 + i * (swW + swGap), y0, swW, swH);
+        }
+      }
+      return true;
+    }
+    return { canvas, paint };
+  }
+
   // src/ascii/postShaders.ts
   var BLOOM_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 
 uniform sampler2D u_tex;
+uniform sampler2D u_hud;
 uniform vec2 u_outSize; // destination FBO size in pixels
 uniform vec2 u_dir;     // blur step in UV units (either horizontal or vertical)
-uniform int u_extract;  // 1 on first pass to threshold bright ASCII glyphs
+uniform int u_extract;  // 1 on first pass to threshold bright ASCII glyphs & HUD
 
 out vec4 outColor;
 
 const float WEIGHTS[5] = float[5](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
 
 vec3 sampleInput(vec2 uv) {
-  vec3 c = texture(u_tex, clamp(uv, vec2(0.0), vec2(1.0))).rgb;
+  vec2 clamped = clamp(uv, vec2(0.0), vec2(1.0));
+  vec3 c = texture(u_tex, clamped).rgb;
   if (u_extract == 1) {
+    vec4 hud = texture(u_hud, clamped);
+    c = mix(c, hud.rgb, hud.a);
     float peak = max(max(c.r, c.g), c.b);
     float mask = smoothstep(0.24, 0.82, peak);
     return c * mask;
@@ -311,7 +585,8 @@ void main() {
   var COMPOSITE_FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 
-uniform sampler2D u_ascii;
+uniform sampler2D u_ascii; // full-screen Pass 1 scene (ambient wash + centered ASCII)
+uniform sampler2D u_hud;   // full-screen in-universe caption + ColorThief swatches
 uniform sampler2D u_bloom;
 uniform vec2 u_resolution;
 uniform float u_time;
@@ -349,13 +624,13 @@ void main() {
   vec2 centered = uv * 2.0 - 1.0;
   float r2 = dot(centered, centered);
 
-  // 1. Subtle CRT barrel fisheye
-  float k = u_fisheye * 0.16;
+  // 1. Subtle CRT barrel fisheye across the entire display
+  float k = u_fisheye * 0.14;
   vec2 fishUv = centered * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
 
-  // Curved glass boundary mask so edges outside [0, 1] fall cleanly to u_bg
-  vec2 edge = smoothstep(vec2(0.0), vec2(0.010), fishUv) *
-              smoothstep(vec2(1.0), vec2(0.990), fishUv);
+  // Curved screen boundary mask so edges outside [0, 1] fall cleanly to u_bg
+  vec2 edge = smoothstep(vec2(0.0), vec2(0.008), fishUv) *
+              smoothstep(vec2(1.0), vec2(0.992), fishUv);
   float inside = edge.x * edge.y;
 
   // 2. Subtle VHS horizontal tape wave + rare sweeping crease (inspired by Cats_Are_Liquid)
@@ -364,26 +639,38 @@ void main() {
   float wave = (
     sin(fishUv.y * 42.0 + u_time * 3.1) * 0.45 +
     (vhsNoise(vec2(fishUv.y * 85.0, tickTime)) - 0.5)
-  ) * 0.0017 * vhsAmp;
+  ) * 0.0014 * vhsAmp;
 
   float creaseGate = smoothstep(0.955, 1.0, sin(fishUv.y * 5.0 - u_time * 1.15));
   float crease = (vhsNoise(vec2(fishUv.y * 120.0, floor(u_time * 30.0))) - 0.5) *
-                 0.0065 * creaseGate * vhsAmp;
+                 0.0055 * creaseGate * vhsAmp;
 
   vec2 sampleUv = vec2(fishUv.x + wave + crease, fishUv.y);
 
-  // 3. Subtle horizontal + radial RGB chromatic fringe
-  float fringe = (0.0010 + 0.0018 * r2) * vhsAmp;
+  // 3. Subtle horizontal + radial RGB chromatic fringe (shared by ASCII and HUD)
+  float fringe = (0.0008 + 0.0015 * r2) * vhsAmp;
   vec3 col;
+  vec3 hudCol;
+  float hudAlpha;
   if (fringe > 0.00001) {
     col.r = texture(u_ascii, clamp(sampleUv + vec2(fringe, 0.0), 0.0, 1.0)).r;
     col.g = texture(u_ascii, clamp(sampleUv, 0.0, 1.0)).g;
     col.b = texture(u_ascii, clamp(sampleUv - vec2(fringe, 0.0), 0.0, 1.0)).b;
+
+    vec4 hr = texture(u_hud, clamp(sampleUv + vec2(fringe, 0.0), 0.0, 1.0));
+    vec4 hg = texture(u_hud, clamp(sampleUv, 0.0, 1.0));
+    vec4 hb = texture(u_hud, clamp(sampleUv - vec2(fringe, 0.0), 0.0, 1.0));
+    hudCol = vec3(hr.r, hg.g, hb.b);
+    hudAlpha = max(hg.a, max(hr.a, hb.a) * 0.65);
   } else {
     col = texture(u_ascii, clamp(sampleUv, 0.0, 1.0)).rgb;
+    vec4 h = texture(u_hud, clamp(sampleUv, 0.0, 1.0));
+    hudCol = h.rgb;
+    hudAlpha = h.a;
   }
+  col = mix(col, hudCol, hudAlpha);
 
-  // 4. Phosphor bloom (cached half-res texture)
+  // 4. Phosphor bloom (cached half-res texture covering both ASCII and HUD)
   if (u_bloomStrength > 0.001) {
     vec3 bloom = texture(u_bloom, clamp(fishUv, 0.0, 1.0)).rgb;
     col += bloom * (u_bloomStrength * (0.85 + u_audioEnergy * 0.25));
@@ -391,19 +678,19 @@ void main() {
 
   // 5. Fine analog film grain + gentle AC beat hum
   if (u_vhs > 0.001) {
-    float grain = (hash12(gl_FragCoord.xy + fract(u_time * 60.0) * 173.0) - 0.5) * 0.042 * u_vhs;
-    float acBeat = 1.0 + sin(fishUv.y * 11.0 + u_time * 4.2) * 0.016 * u_vhs;
+    float grain = (hash12(gl_FragCoord.xy + fract(u_time * 60.0) * 173.0) - 0.5) * 0.036 * u_vhs;
+    float acBeat = 1.0 + sin(fishUv.y * 11.0 + u_time * 4.2) * 0.015 * u_vhs;
     col = col * acBeat + grain;
   }
 
-  // 6. Subtle glass tube sheen & edge vignette
-  vec2 sheenCenter = vec2(0.20, 0.84) + u_mouse * 0.04;
-  float sheenDist = length((fishUv - sheenCenter) * vec2(0.95, 1.75));
-  float glassSheen = pow(max(0.0, 1.0 - sheenDist), 3.0) * 0.032 * (0.3 + 0.7 * u_fisheye);
+  // 6. Subtle glass tube sheen & full-screen edge vignette
+  vec2 sheenCenter = vec2(0.16, 0.86) + u_mouse * 0.04;
+  float sheenDist = length((fishUv - sheenCenter) * vec2(0.95, 1.8));
+  float glassSheen = pow(max(0.0, 1.0 - sheenDist), 3.0) * 0.028 * (0.3 + 0.7 * u_fisheye);
   col += vec3(0.75, 0.85, 1.0) * glassSheen;
 
   float vigCurve = fishUv.x * fishUv.y * (1.0 - fishUv.x) * (1.0 - fishUv.y) * 16.0;
-  float vigAmount = 0.14 + 0.24 * u_fisheye + 0.08 * u_vhs;
+  float vigAmount = 0.16 + 0.24 * u_fisheye + 0.08 * u_vhs;
   float vig = mix(1.0, pow(clamp(vigCurve, 0.0, 1.0), 0.35), vigAmount);
   col *= vig;
 
@@ -426,6 +713,12 @@ precision highp int;
 
 uniform sampler2D u_image;      // cover, mipmapped, row 0 = top of the image
 uniform sampler2D u_atlas;      // glyph strip, alpha = ink, row 0 = top of the glyph
+uniform vec2 u_resolution;      // full viewport size in physical pixels
+uniform ivec2 u_coverOrigin;    // bottom-left physical pixel of centered ASCII rect
+uniform ivec2 u_coverSize;      // width, height of centered ASCII rect in physical pixels
+uniform int u_hasImage;
+uniform float u_coverAlpha;     // 1.0 playing, 0.45 paused
+
 uniform ivec2 u_cell;           // cell size in physical pixels
 uniform vec2 u_grid;            // cols, rows
 uniform vec2 u_imageSize;
@@ -436,7 +729,12 @@ uniform float u_contrast;       // fixed tuning values from TUNING in config.ts
 uniform float u_blackFloor;
 uniform float u_sharpen;
 uniform float u_chromaWeight;
-uniform float u_saturation;     // the only user-facing look control besides cell size and ramp
+uniform float u_saturation;
+
+uniform vec3 u_washA;           // 3 ColorThief ambient phosphor hues
+uniform vec3 u_washB;
+uniform vec3 u_washC;
+uniform float u_washStrength;
 uniform vec3 u_bg;
 
 out vec4 outColor;
@@ -451,6 +749,12 @@ const float BAYER[16] = float[16](
   15.0,  7.0, 13.0,  5.0
 );
 
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
 vec3 sampleCell(vec2 cellTop, float lod) {
   vec2 uv = clamp((cellTop + 0.5) / u_grid, vec2(0.0), vec2(1.0));
   return textureLod(u_image, uv, lod).rgb;
@@ -462,10 +766,46 @@ float brightness(vec3 c) {
   return mix(luma, max(max(c.r, c.g), c.b), u_chromaWeight);
 }
 
+vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
+  if (u_washStrength <= 0.001) return u_bg;
+
+  vec2 centerUv = u_hasImage == 1
+    ? (vec2(u_coverOrigin) + 0.5 * vec2(u_coverSize)) / u_resolution
+    : vec2(0.5);
+  float aspect = u_resolution.x / max(1.0, u_resolution.y);
+  vec2 p = (uv - centerUv) * vec2(aspect, 1.0);
+
+  vec2 dA = p - vec2(-0.22,  0.14);
+  vec2 dB = p - vec2( 0.24, -0.16);
+  float gA = exp(-dot(dA, dA) * 1.9);
+  float gB = exp(-dot(dB, dB) * 2.1);
+  float gC = exp(-dot(p, p) * 1.05);
+
+  vec3 washRgb = (u_washA * gA * 0.56 + u_washB * gB * 0.52 + u_washC * gC * 0.40) * u_washStrength;
+  washRgb = mix(vec3(dot(washRgb, LUMA)), washRgb, min(u_saturation, 1.35));
+
+  // Subtle 1-LSB dither eliminates 8-bit banding across wide dark gradients.
+  float lsbDither = (hash12(fragPx) - 0.5) / 255.0;
+  return clamp(u_bg + washRgb * 0.26 + lsbDither, 0.0, 1.0);
+}
+
 void main() {
   ivec2 px = ivec2(gl_FragCoord.xy);
-  ivec2 cell = px / u_cell;               // cell index, bottom-up
-  ivec2 inCell = px - cell * u_cell;      // pixel inside the cell, bottom-up
+  vec2 uv = gl_FragCoord.xy / u_resolution;
+  vec3 wash = computeGlobalWash(uv, gl_FragCoord.xy);
+
+  if (
+    u_hasImage == 0 ||
+    px.x < u_coverOrigin.x || px.x >= u_coverOrigin.x + u_coverSize.x ||
+    px.y < u_coverOrigin.y || px.y >= u_coverOrigin.y + u_coverSize.y
+  ) {
+    outColor = vec4(wash, 1.0);
+    return;
+  }
+
+  ivec2 localPx = px - u_coverOrigin;
+  ivec2 cell = localPx / u_cell;            // cell index, bottom-up
+  ivec2 inCell = localPx - cell * u_cell;   // pixel inside the cell, bottom-up
   vec2 cellTop = vec2(float(cell.x), u_grid.y - 1.0 - float(cell.y));
 
   // Average the cover over one cell using the mip chain, then sharpen with the 4 neighbors.
@@ -496,22 +836,31 @@ void main() {
   float coverage = texelFetch(u_atlas, ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y), 0).a;
 
   // Ink color: same exposure gain as the brightness, then saturation, then a lift that
-  // grows with brightness so shadows stay moody and highlights pop against the background.
+  // grows with brightness so shadows stay moody and highlights pop against the phosphor screen.
   vec3 ink = clamp(c / max(u_expHigh, 0.25), 0.0, 1.0);
   ink = clamp(mix(vec3(dot(ink, LUMA)), ink, u_saturation), 0.0, 1.0);
   float m = max(max(ink.r, ink.g), ink.b);
   vec3 hue = m > 0.001 ? ink / m : vec3(1.0);
   ink = hue * mix(m, 1.0, LIFT * smoothstep(0.0, 0.85, l));
 
-  outColor = vec4(mix(u_bg, ink, coverage), 1.0);
+  outColor = vec4(mix(wash, ink, coverage * u_coverAlpha), 1.0);
 }
 `;
 
   // src/ascii/renderer.ts
+  var VIEWPORT_FILL = 0.84;
+  var DOCK_RESERVED_CSS_PX = 388;
+  var CAPTION_RESERVED_CSS_PX = 34;
   var NOOP_RENDERER = {
     setImage() {
     },
-    setPlaying() {
+    setPalette() {
+    },
+    setHud() {
+    },
+    setPlaybackState() {
+    },
+    setDebugOpen() {
     },
     updateSettings() {
     },
@@ -521,9 +870,15 @@ void main() {
     }
   };
   var IDENTITY_EXPOSURE = { low: 0, high: 1 };
+  var DEFAULT_ACCENT = [0.42, 0.56, 0.85];
   var ASCII_UNIFORMS = [
     "u_image",
     "u_atlas",
+    "u_resolution",
+    "u_coverOrigin",
+    "u_coverSize",
+    "u_hasImage",
+    "u_coverAlpha",
     "u_cell",
     "u_grid",
     "u_imageSize",
@@ -535,11 +890,16 @@ void main() {
     "u_sharpen",
     "u_chromaWeight",
     "u_saturation",
+    "u_washA",
+    "u_washB",
+    "u_washC",
+    "u_washStrength",
     "u_bg"
   ];
-  var BLOOM_UNIFORMS = ["u_tex", "u_outSize", "u_dir", "u_extract"];
+  var BLOOM_UNIFORMS = ["u_tex", "u_hud", "u_outSize", "u_dir", "u_extract"];
   var COMP_UNIFORMS = [
     "u_ascii",
+    "u_hud",
     "u_bloom",
     "u_resolution",
     "u_time",
@@ -611,15 +971,22 @@ void main() {
     const vao = gl.createVertexArray();
     const imageTex = gl.createTexture();
     const atlasTex = gl.createTexture();
-    if (!vao || !imageTex || !atlasTex) throw new Error("Could not create GL objects");
+    const hudTex = gl.createTexture();
+    if (!vao || !imageTex || !atlasTex || !hudTex) throw new Error("Could not create GL objects");
+    gl.bindTexture(gl.TEXTURE_2D, hudTex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     return {
       vao,
       imageTex,
       atlasTex,
+      hudTex,
       ascii,
       bloom,
       comp,
-      fboAscii: createTarget(gl),
+      fboScene: createTarget(gl),
       fboBloomA: createTarget(gl),
       fboBloomB: createTarget(gl)
     };
@@ -649,10 +1016,23 @@ void main() {
       return IDENTITY_EXPOSURE;
     }
   }
+  function lerpRgb(cur, dst, alpha) {
+    let moved = false;
+    for (let i = 0; i < 3; i++) {
+      const diff = dst[i] - cur[i];
+      if (Math.abs(diff) > 2e-3) {
+        cur[i] += diff * alpha;
+        moved = true;
+      } else {
+        cur[i] = dst[i];
+      }
+    }
+    return moved;
+  }
   function createAsciiRenderer(mount, options) {
     mount.dataset.hasImage = "false";
     const canvas = document.createElement("canvas");
-    canvas.className = "ascii-canvas";
+    canvas.className = "crt-canvas";
     const glOrNull = canvas.getContext("webgl2", { alpha: false, antialias: false });
     let res;
     try {
@@ -665,6 +1045,7 @@ void main() {
     }
     const gl = glOrNull;
     mount.appendChild(canvas);
+    const hudOverlay = createHudOverlay();
     const settings = { ...DEFAULT_ASCII_SETTINGS };
     let image = null;
     let imageW = 0;
@@ -673,22 +1054,60 @@ void main() {
     let atlas = null;
     let atlasStale = true;
     let grid = null;
-    let asciiDirty = true;
-    let bloomDirty = true;
+    let debugOpen = false;
     let playing = false;
+    let paused = false;
+    let currentWash = [
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0]
+    ];
+    let targetWash = [
+      [0, 0, 0],
+      [0, 0, 0],
+      [0, 0, 0]
+    ];
+    let currentWashStrength = 0;
+    let targetWashStrength = 0;
+    let washTransitioning = false;
+    let paletteSwatches = [];
+    let hudAccent = [...DEFAULT_ACCENT];
+    let hudState = {
+      hasImage: false,
+      playing: false,
+      paused: false,
+      title: "",
+      artist: "",
+      progressPct: "t --.--%",
+      clockText: "--:-- / --:--"
+    };
+    let sceneDirty = true;
+    let hudTexDirty = true;
+    let bloomDirty = true;
     let rafId = null;
     let drawQueued = false;
+    let lastTickMs = performance.now();
     let lastTimeSec = 0;
     const startMs = performance.now();
     function dpr() {
       return window.devicePixelRatio || 1;
+    }
+    function washEnabled() {
+      return Boolean(image) && (settings.paletteMode === "wash" || settings.paletteMode === "wash-caption" || settings.paletteMode === "wash-corner");
+    }
+    function updateWashTarget() {
+      const nextStrength = washEnabled() ? paused ? 0.55 : 1 : 0;
+      if (Math.abs(nextStrength - targetWashStrength) > 1e-3) {
+        targetWashStrength = nextStrength;
+        washTransitioning = true;
+      }
     }
     function ensureAtlas() {
       const cellH = Math.max(6, Math.round(settings.cellSize * dpr()));
       if (!atlas || atlas.cellH !== cellH || atlas.rampStyle !== settings.rampStyle) {
         atlas = buildAtlas(cellH, settings.rampStyle);
         atlasStale = true;
-        asciiDirty = true;
+        sceneDirty = true;
       }
       if (atlasStale) {
         gl.activeTexture(gl.TEXTURE1);
@@ -719,38 +1138,74 @@ void main() {
     }
     function layout(a) {
       const ratio = dpr();
-      const box = options.getMaxBox();
-      const next = computeGrid(
-        imageW,
-        imageH,
-        a.cellW,
-        a.cellH,
-        box.width * ratio,
-        box.height * ratio
-      );
-      const w = next.cols * a.cellW;
-      const h = next.rows * a.cellH;
+      const w = Math.max(1, Math.round(window.innerWidth * ratio));
+      const h = Math.max(1, Math.round(window.innerHeight * ratio));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
-        asciiDirty = true;
+        sceneDirty = true;
       }
-      canvas.style.width = `${w / ratio}px`;
-      canvas.style.height = `${h / ratio}px`;
-      sizeTarget(gl, res.fboAscii, w, h);
+      sizeTarget(gl, res.fboScene, w, h);
       const bw = Math.max(1, w >> 1);
       const bh = Math.max(1, h >> 1);
       sizeTarget(gl, res.fboBloomA, bw, bh);
       sizeTarget(gl, res.fboBloomB, bw, bh);
-      if (!grid || grid.cols !== next.cols || grid.rows !== next.rows) {
-        grid = next;
-        options.onGridChange?.(next);
+      if (!image) {
+        if (grid !== null) {
+          grid = null;
+          options.onGridChange?.(null);
+        }
+        return { width: w, height: h, ratio, rect: null };
       }
-      return { grid: next, width: w, height: h };
+      const rightReserve = debugOpen ? Math.round(DOCK_RESERVED_CSS_PX * ratio) : 0;
+      const captionReserve = settings.showCaption ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
+      const rect = computeCoverRect(
+        w,
+        h,
+        imageW,
+        imageH,
+        a.cellW,
+        a.cellH,
+        VIEWPORT_FILL,
+        rightReserve,
+        captionReserve
+      );
+      if (!grid || grid.cols !== rect.cols || grid.rows !== rect.rows) {
+        grid = { cols: rect.cols, rows: rect.rows };
+        options.onGridChange?.(grid);
+        sceneDirty = true;
+      }
+      return { width: w, height: h, ratio, rect };
     }
-    function renderAsciiPass(a, g, w, h) {
+    function syncHudTexture(w, h, ratio, rect) {
+      const repainted = hudOverlay.paint(
+        w,
+        h,
+        ratio,
+        rect,
+        {
+          ...hudState,
+          hasImage: Boolean(image),
+          swatches: paletteSwatches,
+          accent: hudAccent
+        },
+        settings.showCaption,
+        settings.paletteMode,
+        settings.saturation
+      );
+      if (repainted || hudTexDirty) {
+        gl.activeTexture(gl.TEXTURE2);
+        gl.bindTexture(gl.TEXTURE_2D, res.hudTex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, hudOverlay.canvas);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+        hudTexDirty = false;
+        bloomDirty = true;
+      }
+    }
+    function renderScenePass(a, w, h, rect) {
       const u = res.ascii.uniforms;
-      gl.bindFramebuffer(gl.FRAMEBUFFER, res.fboAscii.fbo);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, res.fboScene.fbo);
       gl.viewport(0, 0, w, h);
       gl.useProgram(res.ascii.program);
       gl.activeTexture(gl.TEXTURE0);
@@ -759,9 +1214,20 @@ void main() {
       gl.bindTexture(gl.TEXTURE_2D, res.atlasTex);
       gl.uniform1i(u.u_image, 0);
       gl.uniform1i(u.u_atlas, 1);
+      gl.uniform2f(u.u_resolution, w, h);
+      if (rect) {
+        gl.uniform2i(u.u_coverOrigin, rect.x, h - rect.y - rect.height);
+        gl.uniform2i(u.u_coverSize, rect.width, rect.height);
+        gl.uniform1i(u.u_hasImage, 1);
+      } else {
+        gl.uniform2i(u.u_coverOrigin, 0, 0);
+        gl.uniform2i(u.u_coverSize, 0, 0);
+        gl.uniform1i(u.u_hasImage, 0);
+      }
+      gl.uniform1f(u.u_coverAlpha, paused ? 0.45 : 1);
       gl.uniform2i(u.u_cell, a.cellW, a.cellH);
-      gl.uniform2f(u.u_grid, g.cols, g.rows);
-      gl.uniform2f(u.u_imageSize, imageW, imageH);
+      gl.uniform2f(u.u_grid, rect ? rect.cols : 1, rect ? rect.rows : 1);
+      gl.uniform2f(u.u_imageSize, Math.max(1, imageW), Math.max(1, imageH));
       gl.uniform1i(u.u_glyphCount, a.glyphCount);
       gl.uniform1f(u.u_expLow, exposure.low);
       gl.uniform1f(u.u_expHigh, exposure.high);
@@ -770,9 +1236,13 @@ void main() {
       gl.uniform1f(u.u_sharpen, TUNING.sharpen);
       gl.uniform1f(u.u_chromaWeight, TUNING.chromaWeight);
       gl.uniform1f(u.u_saturation, settings.saturation);
+      gl.uniform3f(u.u_washA, ...currentWash[0]);
+      gl.uniform3f(u.u_washB, ...currentWash[1]);
+      gl.uniform3f(u.u_washC, ...currentWash[2]);
+      gl.uniform1f(u.u_washStrength, currentWashStrength);
       gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
-      asciiDirty = false;
+      sceneDirty = false;
       bloomDirty = true;
     }
     function runBloomStep(srcTex, dst, dx, dy, extract) {
@@ -781,7 +1251,10 @@ void main() {
       gl.viewport(0, 0, dst.width, dst.height);
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, srcTex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, res.hudTex);
       gl.uniform1i(u.u_tex, 0);
+      gl.uniform1i(u.u_hud, 2);
       gl.uniform2f(u.u_outSize, dst.width, dst.height);
       gl.uniform2f(u.u_dir, dx, dy);
       gl.uniform1i(u.u_extract, extract ? 1 : 0);
@@ -791,7 +1264,7 @@ void main() {
       const bw = res.fboBloomA.width;
       const bh = res.fboBloomA.height;
       gl.useProgram(res.bloom.program);
-      runBloomStep(res.fboAscii.tex, res.fboBloomA, 1.25 / bw, 0, true);
+      runBloomStep(res.fboScene.tex, res.fboBloomA, 1.25 / bw, 0, true);
       runBloomStep(res.fboBloomA.tex, res.fboBloomB, 0, 1.25 / bh, false);
       runBloomStep(res.fboBloomB.tex, res.fboBloomA, 2.5 / bw, 0, false);
       runBloomStep(res.fboBloomA.tex, res.fboBloomB, 0, 2.5 / bh, false);
@@ -803,11 +1276,14 @@ void main() {
       gl.viewport(0, 0, w, h);
       gl.useProgram(res.comp.program);
       gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, res.fboAscii.tex);
+      gl.bindTexture(gl.TEXTURE_2D, res.fboScene.tex);
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, res.fboBloomB.tex);
+      gl.activeTexture(gl.TEXTURE2);
+      gl.bindTexture(gl.TEXTURE_2D, res.hudTex);
       gl.uniform1i(u.u_ascii, 0);
       gl.uniform1i(u.u_bloom, 1);
+      gl.uniform1i(u.u_hud, 2);
       gl.uniform2f(u.u_resolution, w, h);
       gl.uniform1f(u.u_time, timeSec);
       gl.uniform1f(u.u_bloomStrength, settings.bloom);
@@ -819,20 +1295,41 @@ void main() {
       gl.uniform2f(u.u_mouse, 0, 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
+    function advanceWashTransition(dtSec) {
+      if (!washTransitioning) return;
+      const alpha = 1 - Math.exp(-Math.min(0.1, Math.max(1e-3, dtSec)) * 5);
+      let moved = false;
+      for (let i = 0; i < 3; i++) {
+        if (lerpRgb(currentWash[i], targetWash[i], alpha)) moved = true;
+      }
+      const sDiff = targetWashStrength - currentWashStrength;
+      if (Math.abs(sDiff) > 2e-3) {
+        currentWashStrength += sDiff * alpha;
+        moved = true;
+      } else {
+        currentWashStrength = targetWashStrength;
+      }
+      washTransitioning = moved;
+      sceneDirty = true;
+    }
     function drawFrame(now) {
-      if (!image || gl.isContextLost()) return;
-      if (playing) {
+      if (gl.isContextLost()) return;
+      const dtSec = (now - lastTickMs) / 1e3;
+      lastTickMs = now;
+      if (playing && image) {
         lastTimeSec = (now - startMs) / 1e3 % 3600;
       }
+      advanceWashTransition(dtSec);
       gl.bindVertexArray(res.vao);
       const a = ensureAtlas();
-      const { grid: g, width: w, height: h } = layout(a);
-      if (asciiDirty) renderAsciiPass(a, g, w, h);
+      const { width: w, height: h, ratio, rect } = layout(a);
+      syncHudTexture(w, h, ratio, rect);
+      if (sceneDirty) renderScenePass(a, w, h, rect);
       if (bloomDirty && settings.bloom > 0) renderBloomPass();
       renderCompositePass(w, h, lastTimeSec);
     }
     function shouldAnimate() {
-      return Boolean(image) && playing && settings.vhs > 0;
+      return Boolean(image) && playing && settings.vhs > 0 || washTransitioning;
     }
     function stopLoop() {
       if (rafId !== null) {
@@ -846,6 +1343,7 @@ void main() {
         return;
       }
       if (rafId !== null) return;
+      lastTickMs = performance.now();
       const tick = (now) => {
         drawFrame(now);
         if (shouldAnimate()) {
@@ -857,7 +1355,6 @@ void main() {
       rafId = requestAnimationFrame(tick);
     }
     function scheduleDraw() {
-      if (!image) return;
       if (shouldAnimate()) {
         syncLoop();
         return;
@@ -882,7 +1379,8 @@ void main() {
         return;
       }
       atlasStale = true;
-      asciiDirty = true;
+      hudTexDirty = true;
+      sceneDirty = true;
       bloomDirty = true;
       uploadImage();
       scheduleDraw();
@@ -894,35 +1392,92 @@ void main() {
         exposure = measureExposure(img);
         options.onExposureChange?.(exposure);
         uploadImage();
-        asciiDirty = true;
+        updateWashTarget();
+        sceneDirty = true;
         bloomDirty = true;
         mount.dataset.hasImage = "true";
         scheduleDraw();
       },
-      setPlaying(nextPlaying) {
-        if (playing === nextPlaying) return;
+      setPalette(dominant, palette, fallbacks = []) {
+        targetWash = pickAmbientColors(dominant, palette, fallbacks);
+        const allHex = [...dominant ? [dominant] : [], ...palette, ...fallbacks];
+        const swatches = [];
+        const seen = /* @__PURE__ */ new Set();
+        for (const hex of allHex) {
+          const key = hex.trim().toLowerCase();
+          if (seen.has(key)) continue;
+          const rgb = hexToRgb01(key);
+          if (!rgb) continue;
+          seen.add(key);
+          swatches.push(rgb);
+          if (swatches.length === 6) break;
+        }
+        paletteSwatches = swatches;
+        hudAccent = targetWash[0] ? [...targetWash[0]] : [...DEFAULT_ACCENT];
+        if (currentWashStrength <= 5e-3) {
+          currentWash = [[...targetWash[0]], [...targetWash[1]], [...targetWash[2]]];
+        }
+        if (washEnabled()) {
+          washTransitioning = true;
+          updateWashTarget();
+        }
+        scheduleDraw();
+      },
+      setHud(hud) {
+        hudState = { ...hud };
+        scheduleDraw();
+      },
+      setPlaybackState(nextPlaying, nextPaused) {
+        if (playing === nextPlaying && paused === nextPaused) return;
+        const pauseChanged = paused !== nextPaused;
         playing = nextPlaying;
+        paused = nextPaused;
+        if (pauseChanged) sceneDirty = true;
+        updateWashTarget();
         syncLoop();
+        scheduleDraw();
+      },
+      setDebugOpen(open) {
+        if (debugOpen === open) return;
+        debugOpen = open;
+        sceneDirty = true;
+        scheduleDraw();
       },
       updateSettings(patch) {
-        const asciiChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle;
+        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.showCaption !== void 0 && patch.showCaption !== settings.showCaption || patch.paletteMode !== void 0 && patch.paletteMode !== settings.paletteMode;
         const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
         Object.assign(settings, patch);
-        if (asciiChanged) asciiDirty = true;
-        if (asciiChanged || bloomTurnedOn) bloomDirty = true;
+        if (sceneChanged) sceneDirty = true;
+        if (sceneChanged || bloomTurnedOn) bloomDirty = true;
+        updateWashTarget();
         syncLoop();
         scheduleDraw();
       },
       resize() {
+        sceneDirty = true;
         scheduleDraw();
       },
       clear() {
         image = null;
         grid = null;
-        stopLoop();
+        paletteSwatches = [];
+        hudAccent = [...DEFAULT_ACCENT];
+        hudState = {
+          hasImage: false,
+          playing: false,
+          paused: false,
+          title: "",
+          artist: "",
+          progressPct: "t --.--%",
+          clockText: "--:-- / --:--"
+        };
+        updateWashTarget();
+        sceneDirty = true;
+        bloomDirty = true;
         mount.dataset.hasImage = "false";
         options.onGridChange?.(null);
         options.onExposureChange?.(null);
+        scheduleDraw();
       }
     };
   }
@@ -936,6 +1491,13 @@ void main() {
 
   // src/controls.ts
   var RAMP_STYLES = ["code", "classic", "minimal"];
+  var PALETTE_MODES = [
+    "off",
+    "wash",
+    "wash-caption",
+    "wash-corner",
+    "corner"
+  ];
   var PCT_SLIDERS = [
     ["saturation", 200],
     ["bloom", 150],
@@ -945,6 +1507,7 @@ void main() {
   function bindAsciiControls(renderer, stage, initial) {
     const current = { ...initial };
     const readouts = {
+      paletteMode: requireEl("#ctl-paletteMode-val"),
       rampStyle: requireEl("#ctl-rampStyle-val"),
       cellSize: requireEl("#ctl-cellSize-val"),
       saturation: requireEl("#ctl-saturation-val"),
@@ -953,6 +1516,7 @@ void main() {
       vhs: requireEl("#ctl-vhs-val")
     };
     function syncReadouts() {
+      readouts.paletteMode.textContent = current.paletteMode;
       readouts.rampStyle.textContent = current.rampStyle;
       readouts.cellSize.textContent = String(current.cellSize);
       readouts.saturation.textContent = current.saturation.toFixed(2);
@@ -961,7 +1525,6 @@ void main() {
       readouts.vhs.textContent = current.vhs.toFixed(2);
     }
     stage.dataset.debug = "false";
-    stage.dataset.caption = "true";
     syncReadouts();
     window.wallpaperPropertyListener = {
       applyUserProperties(props) {
@@ -980,46 +1543,40 @@ void main() {
         if (typeof ramp === "string" && RAMP_STYLES.includes(ramp)) {
           patch.rampStyle = ramp;
         }
-        let layoutChanged = false;
-        const debug = props.showDebug?.value;
-        if (typeof debug === "boolean") {
-          stage.dataset.debug = String(debug);
-          layoutChanged = true;
+        const paletteMode = props.paletteMode?.value;
+        if (typeof paletteMode === "string" && PALETTE_MODES.includes(paletteMode)) {
+          patch.paletteMode = paletteMode;
         }
         const caption = props.showCaption?.value;
         if (typeof caption === "boolean") {
-          stage.dataset.caption = String(caption);
-          layoutChanged = true;
+          patch.showCaption = caption;
+        }
+        const debug = props.showDebug?.value;
+        if (typeof debug === "boolean") {
+          stage.dataset.debug = String(debug);
+          renderer.setDebugOpen(debug);
         }
         if (Object.keys(patch).length > 0) {
           Object.assign(current, patch);
           renderer.updateSettings(patch);
           syncReadouts();
         }
-        if (layoutChanged) renderer.resize();
       }
     };
   }
 
   // src/ui.ts
-  var VIEWPORT_FILL = 0.86;
-  var DOCK_RESERVED_PX = 392;
-  var CAPTION_RESERVED_PX = 28;
+  var HUD_TICK_MIN_MS = 240;
   function displayValue(value) {
     if (value === null || value === "") return "\u2014";
     return String(value);
   }
   function createUI() {
-    const root = document.documentElement;
     const stage = requireEl("#stage");
-    const progressPct = requireEl("#progress-pct");
     const coverWrap = requireEl(".cover-wrap");
     const cover = requireEl("#cover");
     const coverRes = requireEl("#cover-res");
     const paletteStrip = requireEl("#colorthief-palette");
-    const title = requireEl("#track-title");
-    const artist = requireEl("#track-artist");
-    const clock = requireEl("#timeline-clock");
     const debug = {
       enabled: requireEl("#dbg-enabled"),
       title: requireEl("#dbg-title"),
@@ -1042,16 +1599,7 @@ void main() {
     };
     const gridReadout = requireEl("#ctl-grid");
     const exposureReadout = requireEl("#ctl-exposure-val");
-    const ascii = createAsciiRenderer(requireEl("#ascii-mount"), {
-      getMaxBox: () => {
-        const debugOn = stage.dataset.debug === "true";
-        const captionPx = stage.dataset.caption === "false" ? 0 : CAPTION_RESERVED_PX;
-        const width = debugOn ? window.innerWidth - 2 * DOCK_RESERVED_PX : window.innerWidth * VIEWPORT_FILL;
-        return {
-          width: Math.max(320, width),
-          height: Math.max(240, window.innerHeight * VIEWPORT_FILL - captionPx)
-        };
-      },
+    const ascii = createAsciiRenderer(requireEl("#crt-mount"), {
       onGridChange: (grid) => {
         gridReadout.textContent = grid ? `${grid.cols}\xD7${grid.rows} (${(grid.cols * grid.rows).toLocaleString()})` : "\u2014";
       },
@@ -1065,6 +1613,7 @@ void main() {
     let activeState = null;
     let rafId = null;
     let lastRenderedSrc = "";
+    let lastHudSyncMs = 0;
     function setColorRow(el, hex) {
       const valid = safeColor(hex, "");
       el.textContent = displayValue(hex);
@@ -1116,25 +1665,44 @@ void main() {
           state2.local.colorThiefPalette = [];
         }
       }
+      ascii.setPalette(
+        state2.local.colorThiefDominant,
+        state2.local.colorThiefPalette,
+        [
+          state2.thumbnail.primaryColor,
+          state2.thumbnail.secondaryColor,
+          state2.thumbnail.tertiaryColor
+        ].filter(Boolean)
+      );
       ascii.setImage(cover);
       render(state2);
     }
     cover.addEventListener("load", () => {
       if (activeState) extractFromLoadedCover(activeState);
     });
-    function renderTimeline(state2, now) {
+    function pushTimeline(state2, now) {
       const { position, duration } = state2.timeline;
-      if (duration <= 0) {
-        progressPct.textContent = "t --.--%";
-        clock.textContent = "--:-- / --:--";
+      let progressPct = "t --.--%";
+      let clockText = "--:-- / --:--";
+      if (duration > 0) {
+        const pos = getLivePosition(state2, now);
+        const pct = pos / duration * 100;
+        progressPct = `t ${pct.toFixed(2)}%`;
+        clockText = `${formatTime(pos)} / ${formatTime(duration)}`;
+        debug.timeline.textContent = `${pos.toFixed(1)}s / ${duration.toFixed(1)}s (raw=${position.toFixed(1)}s)`;
+      } else {
         debug.timeline.textContent = `pos=${position}s / dur=${duration}s`;
-        return;
       }
-      const pos = getLivePosition(state2, now);
-      const pct = pos / duration * 100;
-      progressPct.textContent = `t ${pct.toFixed(2)}%`;
-      clock.textContent = `${formatTime(pos)} / ${formatTime(duration)}`;
-      debug.timeline.textContent = `${pos.toFixed(1)}s / ${duration.toFixed(1)}s (raw=${position.toFixed(1)}s)`;
+      const enabled = state2.status.enabled !== false;
+      ascii.setHud({
+        hasImage: Boolean(state2.thumbnail.src),
+        playing: enabled && state2.playback.state === "playing",
+        paused: enabled && state2.playback.state === "paused",
+        title: state2.properties.title,
+        artist: state2.properties.artist || state2.properties.albumArtist,
+        progressPct,
+        clockText
+      });
     }
     function stopTimelineLoop() {
       if (rafId !== null) {
@@ -1146,35 +1714,28 @@ void main() {
       const shouldTick = state2.status.enabled !== false && state2.playback.state === "playing" && state2.timeline.duration > 0;
       if (!shouldTick) {
         stopTimelineLoop();
-        renderTimeline(state2, performance.now());
+        pushTimeline(state2, performance.now());
         return;
       }
       if (rafId !== null) return;
       const tick = (now) => {
-        if (activeState) renderTimeline(activeState, now);
+        if (activeState && now - lastHudSyncMs >= HUD_TICK_MIN_MS) {
+          lastHudSyncMs = now;
+          pushTimeline(activeState, now);
+        }
         rafId = requestAnimationFrame(tick);
       };
       rafId = requestAnimationFrame(tick);
     }
     function render(state2) {
       activeState = state2;
-      stage.dataset.enabled = String(state2.status.enabled !== false);
+      const enabled = state2.status.enabled !== false;
+      stage.dataset.enabled = String(enabled);
       stage.dataset.state = state2.playback.state;
-      ascii.setPlaying(
-        state2.status.enabled !== false && state2.playback.state === "playing"
+      ascii.setPlaybackState(
+        enabled && state2.playback.state === "playing",
+        enabled && state2.playback.state === "paused"
       );
-      title.textContent = state2.properties.title || "\u2014";
-      artist.textContent = state2.properties.artist || state2.properties.albumArtist || "\u2014";
-      const glowPrimary = safeColor(
-        state2.thumbnail.primaryColor,
-        FALLBACK_GLOW_COLORS.primary
-      );
-      const glowSecondary = safeColor(
-        state2.thumbnail.secondaryColor,
-        FALLBACK_GLOW_COLORS.secondary
-      );
-      root.style.setProperty("--primary-color", glowPrimary);
-      root.style.setProperty("--secondary-color", glowSecondary);
       const hasCover = Boolean(state2.thumbnail.src);
       coverWrap.dataset.hasCover = String(hasCover);
       if (state2.thumbnail.src !== lastRenderedSrc) {
@@ -1210,6 +1771,9 @@ void main() {
       debug.localRes.textContent = resText;
       setColorRow(debug.localDominant, state2.local.colorThiefDominant ?? "");
       renderPaletteStrip(state2);
+      const now = performance.now();
+      lastHudSyncMs = now;
+      pushTimeline(state2, now);
       syncTimelineLoop(state2);
     }
     return { render };

@@ -1,4 +1,4 @@
-import { getLivePosition, MediaState, PlaybackState } from './state';
+import { clearTrackState, getLivePosition, MediaState, PlaybackState } from './state';
 import type {
   WallpaperMediaPlaybackEvent,
   WallpaperMediaPropertiesEvent,
@@ -6,6 +6,9 @@ import type {
   WallpaperMediaThumbnailEvent,
   WallpaperMediaTimelineEvent,
 } from './wallpaper';
+
+// Grace period before clearing stale cover art on stop, avoiding flicker between tracks.
+export const STOP_CLEAR_DELAY_MS = 350;
 
 function mapPlaybackState(rawState: number | undefined): PlaybackState {
   const api = window.wallpaperMediaIntegration;
@@ -24,8 +27,34 @@ export function registerMediaListeners(
   state: MediaState,
   onChange: () => void
 ): void {
+  let clearTimer: ReturnType<typeof setTimeout> | null = null;
+
+  function cancelPendingClear(): void {
+    if (clearTimer !== null) {
+      clearTimeout(clearTimer);
+      clearTimer = null;
+    }
+  }
+
+  function scheduleClear(): void {
+    if (clearTimer !== null) return;
+    clearTimer = setTimeout(() => {
+      clearTimer = null;
+      if (state.playback.state === 'stopped' || state.status.enabled === false) {
+        clearTrackState(state);
+        onChange();
+      }
+    }, STOP_CLEAR_DELAY_MS);
+  }
+
   function onStatus(event: WallpaperMediaStatusEvent): void {
-    state.status.enabled = Boolean(event?.enabled);
+    const enabled = Boolean(event?.enabled);
+    state.status.enabled = enabled;
+    if (!enabled) {
+      scheduleClear();
+    } else if (state.playback.state !== 'stopped') {
+      cancelPendingClear();
+    }
     onChange();
   }
 
@@ -60,6 +89,12 @@ export function registerMediaListeners(
 
     state.playback.rawState = raw;
     state.playback.state = next;
+
+    if (next === 'stopped') {
+      scheduleClear();
+    } else {
+      cancelPendingClear();
+    }
     onChange();
   }
 
@@ -73,7 +108,9 @@ export function registerMediaListeners(
     state.thumbnail.textColor = asString(event.textColor);
     state.thumbnail.highContrastColor = asString(event.highContrastColor);
 
-    if (!state.thumbnail.src) {
+    if (state.thumbnail.src) {
+      cancelPendingClear();
+    } else {
       state.local.naturalWidth = 0;
       state.local.naturalHeight = 0;
       state.local.colorThiefDominant = null;

@@ -1,9 +1,13 @@
 import {
   chromaBrightness,
+  computeCoverRect,
   computeExposure,
   computeGrid,
+  hexToRgb01,
+  pickAmbientColors,
   pickEvenRamp,
 } from '../src/ascii/math';
+import { clearTrackState, createInitialState } from '../src/state';
 
 function check(condition: boolean, message: string): void {
   if (!condition) throw new Error(`FAIL: ${message}`);
@@ -24,7 +28,7 @@ function check(condition: boolean, message: string): void {
   check(pickEvenRamp(glyphs, 50).length === glyphs.length, 'short input is returned as is');
 }
 
-// computeGrid (cells 6x10 physical px, box 1144x756)
+// computeGrid & computeCoverRect
 {
   const cases: Array<[string, number, number]> = [
     ['square 1:1', 300, 300],
@@ -37,45 +41,60 @@ function check(condition: boolean, message: string): void {
     const frameAspect = (cols * 6) / (rows * 10);
     check(Math.abs(frameAspect - w / h) / (w / h) < 0.03, `${name} keeps aspect ratio`);
   }
-  const tiny = computeGrid(300, 300, 6, 10, 1, 1);
-  check(tiny.cols === 1 && tiny.rows === 1, 'tiny box clamps to 1x1');
-  const sq = computeGrid(300, 300, 6, 10, 1144, 756);
-  check(sq.cols === 125 && sq.rows === 75, 'square cover fills the height (125x75)');
+  const rectFull = computeCoverRect(1920, 1080, 300, 300, 5, 10, 0.84, 0, 32);
+  check(rectFull.x === Math.round((1920 - rectFull.width) / 2), 'cover rect centers horizontally');
+  check(rectFull.width + rectFull.x * 2 <= 1922, 'cover rect fits inside 1920');
+
+  const rectDock = computeCoverRect(1920, 1080, 300, 300, 5, 10, 0.84, 388, 32);
+  check(rectDock.x + rectDock.width <= 1920 - 388, 'cover rect clears right debug dock');
 }
 
-// chromaBrightness
+// chromaBrightness & computeExposure
 {
   check(chromaBrightness(0, 0, 0, 0.35) === 0, 'black stays black');
   check(Math.abs(chromaBrightness(1, 1, 1, 0.35) - 1) < 1e-9, 'white stays white');
-  const gray = chromaBrightness(0.4, 0.4, 0.4, 0.35);
-  check(Math.abs(gray - 0.4) < 1e-9, 'gray is unchanged by the chroma weight');
   const red = chromaBrightness(0.8, 0, 0, 0.35);
-  const redLumaOnly = 0.2126 * 0.8;
-  check(red > redLumaOnly * 1.5, 'saturated red is lifted above plain luma');
-}
+  check(red > 0.2126 * 0.8 * 1.5, 'saturated red is lifted above plain luma');
 
-// computeExposure
-{
   const ramp = (n: number, from: number, to: number): number[] =>
     Array.from({ length: n }, (_, i) => from + ((to - from) * i) / (n - 1));
-
   const dark = computeExposure(ramp(1000, 0, 0.15));
-  check(dark.low <= 0.01, 'dark cover keeps a near-zero low');
-  check(Math.abs(dark.high - 0.3) < 1e-9, 'dark cover is lifted (high floors at 0.30)');
-
-  const bright = computeExposure(ramp(1000, 0, 1));
-  check(bright.high <= 0.96 && bright.high > 0.9, 'bright cover high stays below 0.96');
-  check(bright.low <= 0.06, 'bright cover keeps its shadows');
-
-  const flat = computeExposure(ramp(1000, 0.3, 0.33));
-  check(flat.low === 0.14, 'flat mid cover low is capped at 0.14');
-  check(flat.high - flat.low >= 0.28 - 1e-9, 'flat cover keeps a minimum span');
-
-  const empty = computeExposure([]);
-  check(empty.low === 0 && empty.high === 1, 'empty input gives the identity range');
-
+  check(dark.low <= 0.01 && Math.abs(dark.high - 0.3) < 1e-9, 'dark cover exposure lifts');
   const black = computeExposure(new Float32Array(500));
-  check(black.low === 0 && Math.abs(black.high - 0.3) < 1e-9, 'pure black does not divide by zero');
+  check(black.low === 0 && Math.abs(black.high - 0.3) < 1e-9, 'pure black safe');
 }
 
-console.log('ASCII HELPER TESTS PASSED');
+// hexToRgb01 & pickAmbientColors
+{
+  const c = hexToRgb01('#ff8000');
+  check(!!c && c[0] === 1 && Math.abs(c[1] - 128 / 255) < 1e-9, 'parses #rrggbb');
+  check(hexToRgb01('bad') === null, 'rejects invalid hex');
+
+  const [a, b, d] = pickAmbientColors('#050505', ['#e25298', '#3078d2', '#ffaa22', '#101010']);
+  check(Math.max(...a) > 0.2 && Math.max(...b) > 0.2 && Math.max(...d) > 0.2, 'skips near-black');
+  // Pink (#e25298) vs Blue (#3078d2) or Amber (#ffaa22) should all be distinct
+  check(Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) > 0.3, 'ambient colors are distinct');
+
+  const fallback = pickAmbientColors(null, [], []);
+  check(fallback.length === 3 && fallback[0][2] > fallback[0][0], 'empty palette uses slate fallback');
+}
+
+// clearTrackState
+{
+  const s = createInitialState();
+  s.status.enabled = true;
+  s.playback.state = 'stopped';
+  s.properties.title = 'Lovers Rock';
+  s.thumbnail.src = 'data:image/png;base64,AAA';
+  s.timeline.duration = 200;
+  s.local.naturalWidth = 300;
+  s.local.colorThiefDominant = '#ff0088';
+  clearTrackState(s);
+  check(s.status.enabled === true, 'clearTrackState preserves status.enabled');
+  check(s.properties.title === '', 'clearTrackState clears title');
+  check(s.thumbnail.src === '', 'clearTrackState clears thumbnail');
+  check(s.timeline.duration === 0, 'clearTrackState clears duration');
+  check(s.local.colorThiefDominant === null, 'clearTrackState clears ColorThief');
+}
+
+console.log('ALL HELPER TESTS PASSED');

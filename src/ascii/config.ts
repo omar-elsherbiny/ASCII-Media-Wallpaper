@@ -3,6 +3,13 @@
 
 export type AsciiRampStyle = 'code' | 'classic' | 'minimal';
 
+export type PaletteMode =
+  | 'off'
+  | 'wash'
+  | 'wash-caption'
+  | 'wash-corner'
+  | 'corner';
+
 export interface AsciiSettings {
   /** Cell height in CSS pixels. Width follows the font advance. */
   cellSize: number;
@@ -10,6 +17,10 @@ export interface AsciiSettings {
   saturation: number;
   /** Glyph set used for the brightness ramp (temporary, for comparing styles). */
   rampStyle: AsciiRampStyle;
+  /** How ColorThief extracted colors appear in-universe on the CRT screen. */
+  paletteMode: PaletteMode;
+  /** Whether the in-universe track caption renders under the ASCII art. */
+  showCaption: boolean;
   /** Phosphor bloom strength (0 = off, 0.55 = default, up to 1.5). */
   bloom: number;
   /** Subtle CRT barrel fisheye curvature (0 = flat, 0.22 = default, up to 1.0). */
@@ -22,6 +33,8 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   cellSize: 10,
   saturation: 1.25,
   rampStyle: 'code',
+  paletteMode: 'wash-caption',
+  showCaption: true,
   bloom: 0.55,
   fisheye: 0.22,
   vhs: 0.35,
@@ -38,7 +51,7 @@ export const TUNING = {
   chromaWeight: 0.35,
 } as const;
 
-// Same color as the `.ascii-mount` CSS background (#040406).
+// Base obsidian CRT color (#040406).
 export const BACKGROUND_RGB: readonly [number, number, number] = [4 / 255, 4 / 255, 6 / 255];
 
 // Candidate glyphs per style. The atlas measures real ink coverage and keeps evenly spaced ones.
