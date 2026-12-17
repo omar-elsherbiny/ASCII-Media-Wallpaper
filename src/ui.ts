@@ -47,6 +47,7 @@ export function createUI(): UI {
     timeline: requireEl<HTMLElement>('#dbg-timeline'),
     localRes: requireEl<HTMLElement>('#dbg-local-res'),
     localDominant: requireEl<HTMLElement>('#dbg-local-dominant'),
+    events: requireEl<HTMLElement>('#dbg-events'),
   };
 
   const gridReadout = requireEl<HTMLElement>('#ctl-grid');
@@ -150,17 +151,22 @@ export function createUI(): UI {
   }
 
   cover.addEventListener('load', () => {
-    if (activeState) extractFromLoadedCover(activeState);
+    // Ignore late decode if the track was already cleared while decoding.
+    if (activeState && activeState.thumbnail.src) {
+      extractFromLoadedCover(activeState);
+    }
   });
 
   function pushTimeline(state: MediaState, now: number): void {
     const { position, duration } = state.timeline;
     let progressPct = 't --.--%';
     let clockText = '--:-- / --:--';
+    let progressRatio = 0;
 
     if (duration > 0) {
       const pos = getLivePosition(state, now);
-      const pct = (pos / duration) * 100;
+      progressRatio = Math.min(1, Math.max(0, pos / duration));
+      const pct = progressRatio * 100;
       progressPct = `t ${pct.toFixed(2)}%`;
       clockText = `${formatTime(pos)} / ${formatTime(duration)}`;
       debug.timeline.textContent = `${pos.toFixed(1)}s / ${duration.toFixed(1)}s (raw=${position.toFixed(1)}s)`;
@@ -177,6 +183,7 @@ export function createUI(): UI {
       artist: state.properties.artist || state.properties.albumArtist,
       progressPct,
       clockText,
+      progressRatio,
     });
   }
 
@@ -267,6 +274,7 @@ export function createUI(): UI {
 
     debug.localRes.textContent = resText;
     setColorRow(debug.localDominant, state.local.colorThiefDominant ?? '');
+    debug.events.textContent = state.debugEvents.join('\n') || '—';
 
     renderPaletteStrip(state);
 

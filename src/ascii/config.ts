@@ -3,12 +3,7 @@
 
 export type AsciiRampStyle = 'code' | 'classic' | 'minimal';
 
-export type PaletteMode =
-  | 'off'
-  | 'wash'
-  | 'wash-caption'
-  | 'wash-corner'
-  | 'corner';
+export type CaptionStyle = 'off' | 'text' | 'swatches' | 'bar';
 
 export interface AsciiSettings {
   /** Cell height in CSS pixels. Width follows the font advance. */
@@ -17,10 +12,10 @@ export interface AsciiSettings {
   saturation: number;
   /** Glyph set used for the brightness ramp (temporary, for comparing styles). */
   rampStyle: AsciiRampStyle;
-  /** How ColorThief extracted colors appear in-universe on the CRT screen. */
-  paletteMode: PaletteMode;
-  /** Whether the in-universe track caption renders under the ASCII art. */
-  showCaption: boolean;
+  /** In-universe track caption layout beneath the ASCII art. */
+  captionStyle: CaptionStyle;
+  /** Global ColorThief ambient phosphor wash strength (0 = off, 0.75 = default, up to 1.5). */
+  ambientWash: number;
   /** Phosphor bloom strength (0 = off, 0.55 = default, up to 1.5). */
   bloom: number;
   /** Subtle CRT barrel fisheye curvature (0 = flat, 0.22 = default, up to 1.0). */
@@ -33,8 +28,8 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   cellSize: 10,
   saturation: 1.25,
   rampStyle: 'code',
-  paletteMode: 'wash-caption',
-  showCaption: true,
+  captionStyle: 'swatches',
+  ambientWash: 0.75,
   bloom: 0.55,
   fisheye: 0.22,
   vhs: 0.35,

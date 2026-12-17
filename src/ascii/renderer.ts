@@ -292,6 +292,7 @@ export function createAsciiRenderer(
     artist: '',
     progressPct: 't --.--%',
     clockText: '--:-- / --:--',
+    progressRatio: 0,
   };
 
   let sceneDirty = true;
@@ -308,16 +309,13 @@ export function createAsciiRenderer(
   }
 
   function washEnabled(): boolean {
-    return (
-      Boolean(image) &&
-      (settings.paletteMode === 'wash' ||
-        settings.paletteMode === 'wash-caption' ||
-        settings.paletteMode === 'wash-corner')
-    );
+    return Boolean(image) && settings.ambientWash > 0;
   }
 
   function updateWashTarget(): void {
-    const nextStrength = washEnabled() ? (paused ? 0.55 : 1.0) : 0.0;
+    const nextStrength = washEnabled()
+      ? settings.ambientWash * (paused ? 0.55 : 1.0)
+      : 0.0;
     if (Math.abs(nextStrength - targetWashStrength) > 0.001) {
       targetWashStrength = nextStrength;
       washTransitioning = true;
@@ -391,7 +389,8 @@ export function createAsciiRenderer(
     }
 
     const rightReserve = debugOpen ? Math.round(DOCK_RESERVED_CSS_PX * ratio) : 0;
-    const captionReserve = settings.showCaption ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
+    const captionReserve =
+      settings.captionStyle !== 'off' ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
     const rect = computeCoverRect(
       w,
       h,
@@ -430,8 +429,7 @@ export function createAsciiRenderer(
         swatches: paletteSwatches,
         accent: hudAccent,
       },
-      settings.showCaption,
-      settings.paletteMode,
+      settings.captionStyle,
       settings.saturation
     );
     if (repainted || hudTexDirty) {
@@ -561,7 +559,7 @@ export function createAsciiRenderer(
 
   function advanceWashTransition(dtSec: number): void {
     if (!washTransitioning) return;
-    const alpha = 1 - Math.exp(-Math.min(0.1, Math.max(0.001, dtSec)) * 5);
+    const alpha = 1 - Math.exp(-Math.min(0.1, Math.max(0.001, dtSec)) * 8);
     let moved = false;
     for (let i = 0; i < 3; i++) {
       if (lerpRgb(currentWash[i], targetWash[i], alpha)) moved = true;
@@ -730,8 +728,8 @@ export function createAsciiRenderer(
         (patch.cellSize !== undefined && patch.cellSize !== settings.cellSize) ||
         (patch.saturation !== undefined && patch.saturation !== settings.saturation) ||
         (patch.rampStyle !== undefined && patch.rampStyle !== settings.rampStyle) ||
-        (patch.showCaption !== undefined && patch.showCaption !== settings.showCaption) ||
-        (patch.paletteMode !== undefined && patch.paletteMode !== settings.paletteMode);
+        (patch.captionStyle !== undefined && patch.captionStyle !== settings.captionStyle) ||
+        (patch.ambientWash !== undefined && patch.ambientWash !== settings.ambientWash);
       const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
 
       Object.assign(settings, patch);
@@ -760,13 +758,18 @@ export function createAsciiRenderer(
         artist: '',
         progressPct: 't --.--%',
         clockText: '--:-- / --:--',
+        progressRatio: 0,
       };
-      updateWashTarget();
+      // Snap wash off immediately on stop so nothing lingers on the empty CRT.
+      currentWashStrength = 0;
+      targetWashStrength = 0;
+      washTransitioning = false;
       sceneDirty = true;
       bloomDirty = true;
       mount.dataset.hasImage = 'false';
       options.onGridChange?.(null);
       options.onExposureChange?.(null);
+      syncLoop();
       scheduleDraw();
     },
   };

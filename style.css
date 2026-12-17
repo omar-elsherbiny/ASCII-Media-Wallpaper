@@ -229,3 +229,12 @@ body,
 .color-val[data-has-color="false"]::before {
   opacity: 0.2;
 }
+
+.event-log {
+  font-family: inherit;
+  font-size: 10px;
+  line-height: 1.45;
+  color: var(--text-dim);
+  white-space: pre-wrap;
+  word-break: break-all;
+}

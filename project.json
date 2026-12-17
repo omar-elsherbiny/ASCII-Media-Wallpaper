@@ -8,24 +8,26 @@
 				"type": "bool",
 				"value": false
 			},
-			"showCaption": {
+			"captionStyle": {
 				"order": 1,
-				"text": "Show In-Universe Caption",
-				"type": "bool",
-				"value": true
-			},
-			"paletteMode": {
-				"order": 2,
-				"text": "ColorThief Palette Mode",
+				"text": "Track Caption",
 				"type": "combo",
-				"value": "wash-caption",
+				"value": "swatches",
 				"options": [
 					{ "label": "Off", "value": "off" },
-					{ "label": "Ambient Wash", "value": "wash" },
-					{ "label": "Wash + Caption Swatches", "value": "wash-caption" },
-					{ "label": "Wash + Corner Swatches", "value": "wash-corner" },
-					{ "label": "Corner Swatches Only", "value": "corner" }
+					{ "label": "Text + t%", "value": "text" },
+					{ "label": "Text + Swatches + t%", "value": "swatches" },
+					{ "label": "Text + Progress Bar", "value": "bar" }
 				]
+			},
+			"ambientWash": {
+				"order": 2,
+				"text": "Ambient Wash (%)",
+				"type": "slider",
+				"value": 75,
+				"min": 0,
+				"max": 150,
+				"editable": true
 			},
 			"cellSize": {
 				"order": 3,

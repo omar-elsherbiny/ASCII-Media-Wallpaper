@@ -36,7 +36,8 @@
         naturalHeight: 0,
         colorThiefDominant: null,
         colorThiefPalette: []
-      }
+      },
+      debugEvents: []
     };
   }
   function clearTrackState(state2) {
@@ -86,7 +87,7 @@
   }
 
   // src/media.ts
-  var STOP_CLEAR_DELAY_MS = 350;
+  var MAX_DEBUG_EVENTS = 6;
   function mapPlaybackState(rawState) {
     const api = window.wallpaperMediaIntegration;
     if (!api) return "stopped";
@@ -97,32 +98,20 @@
   function asString(value) {
     return typeof value === "string" ? value : "";
   }
+  function pushDebugEvent(state2, line) {
+    const d = /* @__PURE__ */ new Date();
+    const stamp = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}.${Math.floor(d.getMilliseconds() / 100)}`;
+    state2.debugEvents.unshift(`${stamp} ${line}`);
+    if (state2.debugEvents.length > MAX_DEBUG_EVENTS) {
+      state2.debugEvents.length = MAX_DEBUG_EVENTS;
+    }
+  }
   function registerMediaListeners(state2, onChange) {
-    let clearTimer = null;
-    function cancelPendingClear() {
-      if (clearTimer !== null) {
-        clearTimeout(clearTimer);
-        clearTimer = null;
-      }
-    }
-    function scheduleClear() {
-      if (clearTimer !== null) return;
-      clearTimer = setTimeout(() => {
-        clearTimer = null;
-        if (state2.playback.state === "stopped" || state2.status.enabled === false) {
-          clearTrackState(state2);
-          onChange();
-        }
-      }, STOP_CLEAR_DELAY_MS);
-    }
     function onStatus(event) {
       const enabled = Boolean(event?.enabled);
       state2.status.enabled = enabled;
-      if (!enabled) {
-        scheduleClear();
-      } else if (state2.playback.state !== "stopped") {
-        cancelPendingClear();
-      }
+      pushDebugEvent(state2, `status=${enabled}`);
+      if (!enabled) clearTrackState(state2);
       onChange();
     }
     function onProperties(event) {
@@ -134,25 +123,20 @@
       state2.properties.albumArtist = asString(event.albumArtist);
       state2.properties.genres = asString(event.genres);
       state2.properties.contentType = asString(event.contentType);
+      pushDebugEvent(state2, `props="${state2.properties.title || "\u2014"}"`);
       onChange();
     }
     function onPlayback(event) {
       const raw = typeof event?.state === "number" ? event.state : null;
       const next = mapPlaybackState(raw ?? void 0);
-      const now = performance.now();
-      if (state2.playback.state === "playing" && next === "paused" && state2.timeline.duration > 0) {
-        state2.timeline.position = getLivePosition(state2, now);
-        state2.timeline.updatedAt = now;
-      } else if (state2.playback.state !== "playing" && next === "playing") {
-        state2.timeline.updatedAt = now;
+      const prev = state2.playback.state;
+      if (prev !== "playing" && next === "playing") {
+        state2.timeline.updatedAt = performance.now();
       }
       state2.playback.rawState = raw;
       state2.playback.state = next;
-      if (next === "stopped") {
-        scheduleClear();
-      } else {
-        cancelPendingClear();
-      }
+      pushDebugEvent(state2, `play=${next}(${raw ?? "null"})`);
+      if (next === "stopped") clearTrackState(state2);
       onChange();
     }
     function onThumbnail(event) {
@@ -163,9 +147,11 @@
       state2.thumbnail.tertiaryColor = asString(event.tertiaryColor);
       state2.thumbnail.textColor = asString(event.textColor);
       state2.thumbnail.highContrastColor = asString(event.highContrastColor);
-      if (state2.thumbnail.src) {
-        cancelPendingClear();
-      } else {
+      pushDebugEvent(
+        state2,
+        state2.thumbnail.src ? `thumb=${state2.thumbnail.src.length}c` : "thumb=empty"
+      );
+      if (!state2.thumbnail.src) {
         state2.local.naturalWidth = 0;
         state2.local.naturalHeight = 0;
         state2.local.colorThiefDominant = null;
@@ -180,6 +166,10 @@
       state2.timeline.duration = Number.isFinite(duration) && duration > 0 ? duration : 0;
       state2.timeline.position = Number.isFinite(position) && position >= 0 ? position : 0;
       state2.timeline.updatedAt = performance.now();
+      pushDebugEvent(
+        state2,
+        `time=${state2.timeline.position.toFixed(1)}/${state2.timeline.duration.toFixed(1)}`
+      );
       onChange();
     }
     window.wallpaperRegisterMediaStatusListener?.(onStatus);
@@ -194,8 +184,8 @@
     cellSize: 10,
     saturation: 1.25,
     rampStyle: "code",
-    paletteMode: "wash-caption",
-    showCaption: true,
+    captionStyle: "swatches",
+    ambientWash: 0.75,
     bloom: 0.55,
     fisheye: 0.22,
     vhs: 0.35
@@ -445,48 +435,64 @@
     if (!ctxOrNull) throw new Error("2D canvas is unavailable for HUD overlay");
     const ctx = ctxOrNull;
     let lastKey = "";
-    function paint(width, height, dpr, rect, hud, showCaption, paletteMode, saturation) {
+    function paint(width, height, dpr, rect, hud, captionStyle, saturation) {
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
         canvas.height = height;
         lastKey = "";
       }
-      const swatchKey = hud.swatches.slice(0, 6).map((c) => c.map((v) => Math.round(v * 255)).join(",")).join(";");
-      const nextKey = hud.hasImage ? [
+      const active = hud.hasImage && captionStyle !== "off" && rect !== null;
+      const swatchKey = captionStyle === "swatches" ? hud.swatches.slice(0, 5).map((c) => c.map((v) => Math.round(v * 255)).join(",")).join(";") : "";
+      const ratioKey = captionStyle === "bar" ? hud.progressRatio.toFixed(3) : "";
+      const nextKey = active ? [
         width,
         height,
         dpr,
-        rect ? `${rect.x},${rect.y},${rect.width},${rect.height}` : "",
+        `${rect.x},${rect.y},${rect.width},${rect.height}`,
         hud.playing ? "1" : "0",
         hud.paused ? "1" : "0",
         hud.title,
         hud.artist,
-        hud.progressPct,
-        hud.clockText,
-        showCaption ? "1" : "0",
-        paletteMode,
+        captionStyle === "bar" ? ratioKey : `${hud.progressPct}|${hud.clockText}`,
+        captionStyle,
         saturation.toFixed(2),
         swatchKey
       ].join("|") : `${width}|${height}|empty`;
       if (nextKey === lastKey) return false;
       lastKey = nextKey;
       ctx.clearRect(0, 0, width, height);
-      if (!hud.hasImage) return true;
+      if (!active || !rect) return true;
       const dimAlpha = hud.paused ? 0.52 : 1;
-      if (showCaption && rect) {
-        const fontPx = Math.round(11 * dpr);
-        ctx.font = `${fontPx}px ${FONT_STACK}`;
-        ctx.textBaseline = "middle";
-        const y = rect.y + rect.height + Math.round(16 * dpr);
-        const leftX = rect.x;
-        const rightX = rect.x + rect.width;
+      const fontPx = Math.round(11 * dpr);
+      ctx.font = `${fontPx}px ${FONT_STACK}`;
+      ctx.textBaseline = "middle";
+      const y = rect.y + rect.height + Math.round(16 * dpr);
+      const leftX = rect.x;
+      const rightX = rect.x + rect.width;
+      const accent = applySaturation(hud.accent, saturation);
+      let rightReserve = 0;
+      if (captionStyle === "bar") {
+        const barW = Math.min(Math.round(rect.width * 0.28), Math.round(140 * dpr));
+        const barH = Math.max(2, Math.round(4 * dpr));
+        const barX = rightX - barW;
+        const barY = Math.round(y - barH / 2);
+        ctx.fillStyle = `rgba(182, 190, 210, ${0.18 * dimAlpha})`;
+        ctx.fillRect(barX, barY, barW, barH);
+        const clampedRatio = Math.min(1, Math.max(0, hud.progressRatio));
+        const fillW = Math.round(barW * clampedRatio);
+        if (fillW > 0) {
+          ctx.fillStyle = toCssRgb(accent, 0.92 * dimAlpha);
+          ctx.fillRect(barX, barY, fillW, barH);
+        }
+        rightReserve = barW + Math.round(14 * dpr);
+      } else {
         const timeStr = `${hud.progressPct} \xB7 ${hud.clockText}`;
         const timeW = ctx.measureText(timeStr).width;
         ctx.fillStyle = `rgba(182, 190, 210, ${0.68 * dimAlpha})`;
         ctx.textAlign = "right";
         ctx.fillText(timeStr, rightX, y);
-        let rightReserve = timeW + 14 * dpr;
-        if (paletteMode === "wash-caption" && hud.swatches.length > 0) {
+        rightReserve = timeW + Math.round(14 * dpr);
+        if (captionStyle === "swatches" && hud.swatches.length > 0) {
           const count = Math.min(5, hud.swatches.length);
           const swW = Math.round(10 * dpr);
           const swH = Math.round(6 * dpr);
@@ -499,44 +505,30 @@
               ctx.fillStyle = toCssRgb(c, 0.9 * dimAlpha);
               ctx.fillRect(startX + i * (swW + swGap), y - swH / 2, swW, swH);
             }
-            rightReserve += totalSwW + 14 * dpr;
-          }
-        }
-        const dotR = 2.6 * dpr;
-        const dotX = leftX + dotR;
-        const accent = applySaturation(hud.accent, saturation);
-        ctx.fillStyle = toCssRgb(accent, (hud.paused ? 0.4 : 0.95) * dimAlpha);
-        ctx.beginPath();
-        ctx.arc(dotX, y, dotR, 0, Math.PI * 2);
-        ctx.fill();
-        const textX = leftX + dotR * 2 + Math.round(8 * dpr);
-        const maxTrackW = Math.max(0, rightX - rightReserve - textX);
-        const titleText = hud.title || "\u2014";
-        const artistText = hud.artist ? ` \xB7 ${hud.artist}` : "";
-        ctx.textAlign = "left";
-        const titleShown = truncateText(ctx, titleText, maxTrackW);
-        ctx.fillStyle = `rgba(236, 240, 248, ${0.92 * dimAlpha})`;
-        ctx.fillText(titleShown, textX, y);
-        if (artistText && titleShown === titleText) {
-          const titleW = ctx.measureText(titleShown).width;
-          const artistShown = truncateText(ctx, artistText, maxTrackW - titleW);
-          if (artistShown) {
-            ctx.fillStyle = `rgba(176, 184, 206, ${0.56 * dimAlpha})`;
-            ctx.fillText(artistShown, textX + titleW, y);
+            rightReserve += totalSwW + Math.round(14 * dpr);
           }
         }
       }
-      if ((paletteMode === "wash-corner" || paletteMode === "corner") && hud.swatches.length > 0) {
-        const count = Math.min(6, hud.swatches.length);
-        const swW = Math.round(14 * dpr);
-        const swH = Math.round(7 * dpr);
-        const swGap = Math.round(4 * dpr);
-        const x0 = Math.round(width * 0.035);
-        const y0 = Math.round(height * 0.965) - swH;
-        for (let i = 0; i < count; i++) {
-          const c = applySaturation(hud.swatches[i], saturation);
-          ctx.fillStyle = toCssRgb(c, 0.9 * dimAlpha);
-          ctx.fillRect(x0 + i * (swW + swGap), y0, swW, swH);
+      const dotR = 2.6 * dpr;
+      const dotX = leftX + dotR;
+      ctx.fillStyle = toCssRgb(accent, (hud.paused ? 0.4 : 0.95) * dimAlpha);
+      ctx.beginPath();
+      ctx.arc(dotX, y, dotR, 0, Math.PI * 2);
+      ctx.fill();
+      const textX = leftX + dotR * 2 + Math.round(8 * dpr);
+      const maxTrackW = Math.max(0, rightX - rightReserve - textX);
+      const titleText = hud.title || "\u2014";
+      const artistText = hud.artist ? ` \xB7 ${hud.artist}` : "";
+      ctx.textAlign = "left";
+      const titleShown = truncateText(ctx, titleText, maxTrackW);
+      ctx.fillStyle = `rgba(236, 240, 248, ${0.92 * dimAlpha})`;
+      ctx.fillText(titleShown, textX, y);
+      if (artistText && titleShown === titleText) {
+        const titleW = ctx.measureText(titleShown).width;
+        const artistShown = truncateText(ctx, artistText, maxTrackW - titleW);
+        if (artistShown) {
+          ctx.fillStyle = `rgba(176, 184, 206, ${0.56 * dimAlpha})`;
+          ctx.fillText(artistShown, textX + titleW, y);
         }
       }
       return true;
@@ -1079,7 +1071,8 @@ void main() {
       title: "",
       artist: "",
       progressPct: "t --.--%",
-      clockText: "--:-- / --:--"
+      clockText: "--:-- / --:--",
+      progressRatio: 0
     };
     let sceneDirty = true;
     let hudTexDirty = true;
@@ -1093,10 +1086,10 @@ void main() {
       return window.devicePixelRatio || 1;
     }
     function washEnabled() {
-      return Boolean(image) && (settings.paletteMode === "wash" || settings.paletteMode === "wash-caption" || settings.paletteMode === "wash-corner");
+      return Boolean(image) && settings.ambientWash > 0;
     }
     function updateWashTarget() {
-      const nextStrength = washEnabled() ? paused ? 0.55 : 1 : 0;
+      const nextStrength = washEnabled() ? settings.ambientWash * (paused ? 0.55 : 1) : 0;
       if (Math.abs(nextStrength - targetWashStrength) > 1e-3) {
         targetWashStrength = nextStrength;
         washTransitioning = true;
@@ -1158,7 +1151,7 @@ void main() {
         return { width: w, height: h, ratio, rect: null };
       }
       const rightReserve = debugOpen ? Math.round(DOCK_RESERVED_CSS_PX * ratio) : 0;
-      const captionReserve = settings.showCaption ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
+      const captionReserve = settings.captionStyle !== "off" ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
       const rect = computeCoverRect(
         w,
         h,
@@ -1189,8 +1182,7 @@ void main() {
           swatches: paletteSwatches,
           accent: hudAccent
         },
-        settings.showCaption,
-        settings.paletteMode,
+        settings.captionStyle,
         settings.saturation
       );
       if (repainted || hudTexDirty) {
@@ -1297,7 +1289,7 @@ void main() {
     }
     function advanceWashTransition(dtSec) {
       if (!washTransitioning) return;
-      const alpha = 1 - Math.exp(-Math.min(0.1, Math.max(1e-3, dtSec)) * 5);
+      const alpha = 1 - Math.exp(-Math.min(0.1, Math.max(1e-3, dtSec)) * 8);
       let moved = false;
       for (let i = 0; i < 3; i++) {
         if (lerpRgb(currentWash[i], targetWash[i], alpha)) moved = true;
@@ -1444,7 +1436,7 @@ void main() {
         scheduleDraw();
       },
       updateSettings(patch) {
-        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.showCaption !== void 0 && patch.showCaption !== settings.showCaption || patch.paletteMode !== void 0 && patch.paletteMode !== settings.paletteMode;
+        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash;
         const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
         Object.assign(settings, patch);
         if (sceneChanged) sceneDirty = true;
@@ -1469,14 +1461,18 @@ void main() {
           title: "",
           artist: "",
           progressPct: "t --.--%",
-          clockText: "--:-- / --:--"
+          clockText: "--:-- / --:--",
+          progressRatio: 0
         };
-        updateWashTarget();
+        currentWashStrength = 0;
+        targetWashStrength = 0;
+        washTransitioning = false;
         sceneDirty = true;
         bloomDirty = true;
         mount.dataset.hasImage = "false";
         options.onGridChange?.(null);
         options.onExposureChange?.(null);
+        syncLoop();
         scheduleDraw();
       }
     };
@@ -1491,14 +1487,9 @@ void main() {
 
   // src/controls.ts
   var RAMP_STYLES = ["code", "classic", "minimal"];
-  var PALETTE_MODES = [
-    "off",
-    "wash",
-    "wash-caption",
-    "wash-corner",
-    "corner"
-  ];
+  var CAPTION_STYLES = ["off", "text", "swatches", "bar"];
   var PCT_SLIDERS = [
+    ["ambientWash", 150],
     ["saturation", 200],
     ["bloom", 150],
     ["fisheye", 100],
@@ -1507,7 +1498,8 @@ void main() {
   function bindAsciiControls(renderer, stage, initial) {
     const current = { ...initial };
     const readouts = {
-      paletteMode: requireEl("#ctl-paletteMode-val"),
+      captionStyle: requireEl("#ctl-captionStyle-val"),
+      ambientWash: requireEl("#ctl-ambientWash-val"),
       rampStyle: requireEl("#ctl-rampStyle-val"),
       cellSize: requireEl("#ctl-cellSize-val"),
       saturation: requireEl("#ctl-saturation-val"),
@@ -1516,7 +1508,8 @@ void main() {
       vhs: requireEl("#ctl-vhs-val")
     };
     function syncReadouts() {
-      readouts.paletteMode.textContent = current.paletteMode;
+      readouts.captionStyle.textContent = current.captionStyle;
+      readouts.ambientWash.textContent = current.ambientWash.toFixed(2);
       readouts.rampStyle.textContent = current.rampStyle;
       readouts.cellSize.textContent = String(current.cellSize);
       readouts.saturation.textContent = current.saturation.toFixed(2);
@@ -1543,13 +1536,9 @@ void main() {
         if (typeof ramp === "string" && RAMP_STYLES.includes(ramp)) {
           patch.rampStyle = ramp;
         }
-        const paletteMode = props.paletteMode?.value;
-        if (typeof paletteMode === "string" && PALETTE_MODES.includes(paletteMode)) {
-          patch.paletteMode = paletteMode;
-        }
-        const caption = props.showCaption?.value;
-        if (typeof caption === "boolean") {
-          patch.showCaption = caption;
+        const caption = props.captionStyle?.value;
+        if (typeof caption === "string" && CAPTION_STYLES.includes(caption)) {
+          patch.captionStyle = caption;
         }
         const debug = props.showDebug?.value;
         if (typeof debug === "boolean") {
@@ -1595,7 +1584,8 @@ void main() {
       highContrastColor: requireEl("#dbg-high-contrast"),
       timeline: requireEl("#dbg-timeline"),
       localRes: requireEl("#dbg-local-res"),
-      localDominant: requireEl("#dbg-local-dominant")
+      localDominant: requireEl("#dbg-local-dominant"),
+      events: requireEl("#dbg-events")
     };
     const gridReadout = requireEl("#ctl-grid");
     const exposureReadout = requireEl("#ctl-exposure-val");
@@ -1678,15 +1668,19 @@ void main() {
       render(state2);
     }
     cover.addEventListener("load", () => {
-      if (activeState) extractFromLoadedCover(activeState);
+      if (activeState && activeState.thumbnail.src) {
+        extractFromLoadedCover(activeState);
+      }
     });
     function pushTimeline(state2, now) {
       const { position, duration } = state2.timeline;
       let progressPct = "t --.--%";
       let clockText = "--:-- / --:--";
+      let progressRatio = 0;
       if (duration > 0) {
         const pos = getLivePosition(state2, now);
-        const pct = pos / duration * 100;
+        progressRatio = Math.min(1, Math.max(0, pos / duration));
+        const pct = progressRatio * 100;
         progressPct = `t ${pct.toFixed(2)}%`;
         clockText = `${formatTime(pos)} / ${formatTime(duration)}`;
         debug.timeline.textContent = `${pos.toFixed(1)}s / ${duration.toFixed(1)}s (raw=${position.toFixed(1)}s)`;
@@ -1701,7 +1695,8 @@ void main() {
         title: state2.properties.title,
         artist: state2.properties.artist || state2.properties.albumArtist,
         progressPct,
-        clockText
+        clockText,
+        progressRatio
       });
     }
     function stopTimelineLoop() {
@@ -1770,6 +1765,7 @@ void main() {
       setColorRow(debug.highContrastColor, state2.thumbnail.highContrastColor);
       debug.localRes.textContent = resText;
       setColorRow(debug.localDominant, state2.local.colorThiefDominant ?? "");
+      debug.events.textContent = state2.debugEvents.join("\n") || "\u2014";
       renderPaletteStrip(state2);
       const now = performance.now();
       lastHudSyncMs = now;

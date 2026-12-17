@@ -1,4 +1,4 @@
-import { clearTrackState, getLivePosition, MediaState, PlaybackState } from './state';
+import { clearTrackState, MediaState, PlaybackState } from './state';
 import type {
   WallpaperMediaPlaybackEvent,
   WallpaperMediaPropertiesEvent,
@@ -7,8 +7,7 @@ import type {
   WallpaperMediaTimelineEvent,
 } from './wallpaper';
 
-// Grace period before clearing stale cover art on stop, avoiding flicker between tracks.
-export const STOP_CLEAR_DELAY_MS = 350;
+const MAX_DEBUG_EVENTS = 6;
 
 function mapPlaybackState(rawState: number | undefined): PlaybackState {
   const api = window.wallpaperMediaIntegration;
@@ -22,39 +21,25 @@ function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+function pushDebugEvent(state: MediaState, line: string): void {
+  const d = new Date();
+  const stamp = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}.${Math.floor(d.getMilliseconds() / 100)}`;
+  state.debugEvents.unshift(`${stamp} ${line}`);
+  if (state.debugEvents.length > MAX_DEBUG_EVENTS) {
+    state.debugEvents.length = MAX_DEBUG_EVENTS;
+  }
+}
+
 // Wallpaper Engine requires synchronous listener registration during initial page load.
 export function registerMediaListeners(
   state: MediaState,
   onChange: () => void
 ): void {
-  let clearTimer: ReturnType<typeof setTimeout> | null = null;
-
-  function cancelPendingClear(): void {
-    if (clearTimer !== null) {
-      clearTimeout(clearTimer);
-      clearTimer = null;
-    }
-  }
-
-  function scheduleClear(): void {
-    if (clearTimer !== null) return;
-    clearTimer = setTimeout(() => {
-      clearTimer = null;
-      if (state.playback.state === 'stopped' || state.status.enabled === false) {
-        clearTrackState(state);
-        onChange();
-      }
-    }, STOP_CLEAR_DELAY_MS);
-  }
-
   function onStatus(event: WallpaperMediaStatusEvent): void {
     const enabled = Boolean(event?.enabled);
     state.status.enabled = enabled;
-    if (!enabled) {
-      scheduleClear();
-    } else if (state.playback.state !== 'stopped') {
-      cancelPendingClear();
-    }
+    pushDebugEvent(state, `status=${enabled}`);
+    if (!enabled) clearTrackState(state);
     onChange();
   }
 
@@ -67,34 +52,26 @@ export function registerMediaListeners(
     state.properties.albumArtist = asString(event.albumArtist);
     state.properties.genres = asString(event.genres);
     state.properties.contentType = asString(event.contentType);
+    pushDebugEvent(state, `props="${state.properties.title || '—'}"`);
     onChange();
   }
 
   function onPlayback(event: WallpaperMediaPlaybackEvent): void {
     const raw = typeof event?.state === 'number' ? event.state : null;
     const next = mapPlaybackState(raw ?? undefined);
-    const now = performance.now();
+    const prev = state.playback.state;
 
-    // Freeze position on pause and anchor clock on resume so playback never jumps.
-    if (
-      state.playback.state === 'playing' &&
-      next === 'paused' &&
-      state.timeline.duration > 0
-    ) {
-      state.timeline.position = getLivePosition(state, now);
-      state.timeline.updatedAt = now;
-    } else if (state.playback.state !== 'playing' && next === 'playing') {
-      state.timeline.updatedAt = now;
+    // Never overwrite raw timeline.position on pause so multi-pause drift cannot accumulate.
+    // On resume, re-anchor the clock to start counting smoothly from the true OS position.
+    if (prev !== 'playing' && next === 'playing') {
+      state.timeline.updatedAt = performance.now();
     }
 
     state.playback.rawState = raw;
     state.playback.state = next;
+    pushDebugEvent(state, `play=${next}(${raw ?? 'null'})`);
 
-    if (next === 'stopped') {
-      scheduleClear();
-    } else {
-      cancelPendingClear();
-    }
+    if (next === 'stopped') clearTrackState(state);
     onChange();
   }
 
@@ -107,10 +84,12 @@ export function registerMediaListeners(
     state.thumbnail.tertiaryColor = asString(event.tertiaryColor);
     state.thumbnail.textColor = asString(event.textColor);
     state.thumbnail.highContrastColor = asString(event.highContrastColor);
+    pushDebugEvent(
+      state,
+      state.thumbnail.src ? `thumb=${state.thumbnail.src.length}c` : 'thumb=empty'
+    );
 
-    if (state.thumbnail.src) {
-      cancelPendingClear();
-    } else {
+    if (!state.thumbnail.src) {
       state.local.naturalWidth = 0;
       state.local.naturalHeight = 0;
       state.local.colorThiefDominant = null;
@@ -126,6 +105,10 @@ export function registerMediaListeners(
     state.timeline.duration = Number.isFinite(duration) && duration > 0 ? duration : 0;
     state.timeline.position = Number.isFinite(position) && position >= 0 ? position : 0;
     state.timeline.updatedAt = performance.now();
+    pushDebugEvent(
+      state,
+      `time=${state.timeline.position.toFixed(1)}/${state.timeline.duration.toFixed(1)}`
+    );
     onChange();
   }
 

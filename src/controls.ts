@@ -1,17 +1,12 @@
-import type { AsciiRampStyle, AsciiSettings, PaletteMode } from './ascii/config';
+import type { AsciiRampStyle, AsciiSettings, CaptionStyle } from './ascii/config';
 import type { AsciiRenderer } from './ascii/renderer';
 import { requireEl } from './dom';
 
 const RAMP_STYLES: readonly AsciiRampStyle[] = ['code', 'classic', 'minimal'];
-const PALETTE_MODES: readonly PaletteMode[] = [
-  'off',
-  'wash',
-  'wash-caption',
-  'wash-corner',
-  'corner',
-];
+const CAPTION_STYLES: readonly CaptionStyle[] = ['off', 'text', 'swatches', 'bar'];
 
 const PCT_SLIDERS = [
+  ['ambientWash', 150],
   ['saturation', 200],
   ['bloom', 150],
   ['fisheye', 100],
@@ -29,7 +24,8 @@ export function bindAsciiControls(
 ): void {
   const current: AsciiSettings = { ...initial };
   const readouts = {
-    paletteMode: requireEl<HTMLElement>('#ctl-paletteMode-val'),
+    captionStyle: requireEl<HTMLElement>('#ctl-captionStyle-val'),
+    ambientWash: requireEl<HTMLElement>('#ctl-ambientWash-val'),
     rampStyle: requireEl<HTMLElement>('#ctl-rampStyle-val'),
     cellSize: requireEl<HTMLElement>('#ctl-cellSize-val'),
     saturation: requireEl<HTMLElement>('#ctl-saturation-val'),
@@ -39,7 +35,8 @@ export function bindAsciiControls(
   };
 
   function syncReadouts(): void {
-    readouts.paletteMode.textContent = current.paletteMode;
+    readouts.captionStyle.textContent = current.captionStyle;
+    readouts.ambientWash.textContent = current.ambientWash.toFixed(2);
     readouts.rampStyle.textContent = current.rampStyle;
     readouts.cellSize.textContent = String(current.cellSize);
     readouts.saturation.textContent = current.saturation.toFixed(2);
@@ -72,17 +69,12 @@ export function bindAsciiControls(
         patch.rampStyle = ramp as AsciiRampStyle;
       }
 
-      const paletteMode = props.paletteMode?.value;
+      const caption = props.captionStyle?.value;
       if (
-        typeof paletteMode === 'string' &&
-        (PALETTE_MODES as readonly string[]).includes(paletteMode)
+        typeof caption === 'string' &&
+        (CAPTION_STYLES as readonly string[]).includes(caption)
       ) {
-        patch.paletteMode = paletteMode as PaletteMode;
-      }
-
-      const caption = props.showCaption?.value;
-      if (typeof caption === 'boolean') {
-        patch.showCaption = caption;
+        patch.captionStyle = caption as CaptionStyle;
       }
 
       const debug = props.showDebug?.value;

@@ -45,6 +45,8 @@ export interface MediaState {
     colorThiefDominant: string | null;
     colorThiefPalette: string[];
   };
+  // Rolling log of raw Wallpaper Engine API callbacks for debugging SMTC order/latency.
+  debugEvents: string[];
 }
 
 // Local fallback glow colors used only when Wallpaper Engine sends no color.
@@ -90,6 +92,7 @@ export function createInitialState(): MediaState {
       colorThiefDominant: null,
       colorThiefPalette: [],
     },
+    debugEvents: [],
   };
 }
 
