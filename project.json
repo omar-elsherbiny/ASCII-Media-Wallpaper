@@ -49,13 +49,16 @@
 			},
 			"rampStyle": {
 				"order": 5,
-				"text": "ASCII Ramp Style (temporary)",
+				"text": "ASCII Ramp Style",
 				"type": "combo",
 				"value": "code",
 				"options": [
 					{ "label": "Code", "value": "code" },
 					{ "label": "Classic", "value": "classic" },
-					{ "label": "Minimal", "value": "minimal" }
+					{ "label": "Minimal", "value": "minimal" },
+					{ "label": "Blocks", "value": "blocks" },
+					{ "label": "Katakana", "value": "katakana" },
+					{ "label": "Binary", "value": "binary" }
 				]
 			},
 			"bloom": {

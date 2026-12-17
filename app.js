@@ -204,12 +204,18 @@
   var RAMP_CANDIDATES = {
     code: " .'`^,:;i!~+_-?1tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
     classic: " .,:;i1tfLCG08@",
-    minimal: " .:-=+*#%@"
+    minimal: " .:-=+*#%@",
+    blocks: " \u2591\u2592\u2593\u2588",
+    katakana: " .\xB7:\uFF66\uFF71\uFF73\uFF74\uFF75\uFF76\uFF77\uFF79\uFF7A\uFF7B\uFF7C\uFF7D\uFF7E\uFF7F\uFF80\uFF82\uFF83\uFF85\uFF86\uFF87\uFF88\uFF8A\uFF8B\uFF8E\uFF8F\uFF90\uFF91\uFF92\uFF93\uFF94\uFF95\uFF97\uFF98\uFF9C",
+    binary: " .01"
   };
   var RAMP_LEVELS = {
     code: 20,
     classic: 15,
-    minimal: 10
+    minimal: 10,
+    blocks: 5,
+    katakana: 16,
+    binary: 4
   };
   var FONT_STACK = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
   var EXPOSURE_SAMPLE_SIZE = 96;
@@ -350,6 +356,15 @@
     }
     return [picked[0], picked[1], picked[2]];
   }
+  function formatTextProgressBar(ratio, slots = 12) {
+    const safeSlots = Math.max(1, Math.round(slots));
+    const clamped = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+    const filledCount = Math.round(clamped * safeSlots);
+    return {
+      filled: "#".repeat(filledCount),
+      empty: " ".repeat(safeSlots - filledCount)
+    };
+  }
 
   // src/ascii/atlas.ts
   function buildAtlas(cellH, rampStyle) {
@@ -398,6 +413,7 @@
   }
 
   // src/ascii/hudOverlay.ts
+  var BAR_SLOTS = 12;
   function applySaturation([r, g, b], saturation) {
     const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
     const clamp = (v) => Math.min(1, Math.max(0, v));
@@ -443,7 +459,7 @@
       }
       const active = hud.hasImage && captionStyle !== "off" && rect !== null;
       const swatchKey = captionStyle === "swatches" ? hud.swatches.slice(0, 5).map((c) => c.map((v) => Math.round(v * 255)).join(",")).join(";") : "";
-      const ratioKey = captionStyle === "bar" ? hud.progressRatio.toFixed(3) : "";
+      const textBar = captionStyle === "bar" ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS) : null;
       const nextKey = active ? [
         width,
         height,
@@ -453,7 +469,7 @@
         hud.paused ? "1" : "0",
         hud.title,
         hud.artist,
-        captionStyle === "bar" ? ratioKey : `${hud.progressPct}|${hud.clockText}`,
+        textBar ? `${textBar.filled.length}|${hud.clockText}` : `${hud.progressPct}|${hud.clockText}`,
         captionStyle,
         saturation.toFixed(2),
         swatchKey
@@ -471,20 +487,31 @@
       const rightX = rect.x + rect.width;
       const accent = applySaturation(hud.accent, saturation);
       let rightReserve = 0;
-      if (captionStyle === "bar") {
-        const barW = Math.min(Math.round(rect.width * 0.28), Math.round(140 * dpr));
-        const barH = Math.max(2, Math.round(4 * dpr));
-        const barX = rightX - barW;
-        const barY = Math.round(y - barH / 2);
-        ctx.fillStyle = `rgba(182, 190, 210, ${0.18 * dimAlpha})`;
-        ctx.fillRect(barX, barY, barW, barH);
-        const clampedRatio = Math.min(1, Math.max(0, hud.progressRatio));
-        const fillW = Math.round(barW * clampedRatio);
-        if (fillW > 0) {
+      if (textBar) {
+        const bracketOpen = "[";
+        const bracketClose = "]";
+        const clockSuffix = ` ${hud.clockText}`;
+        const fullText = `${bracketOpen}${textBar.filled}${textBar.empty}${bracketClose}${clockSuffix}`;
+        const totalW = ctx.measureText(fullText).width;
+        let cursorX = rightX - totalW;
+        ctx.textAlign = "left";
+        ctx.fillStyle = `rgba(182, 190, 210, ${0.52 * dimAlpha})`;
+        ctx.fillText(bracketOpen, cursorX, y);
+        cursorX += ctx.measureText(bracketOpen).width;
+        if (textBar.filled.length > 0) {
           ctx.fillStyle = toCssRgb(accent, 0.92 * dimAlpha);
-          ctx.fillRect(barX, barY, fillW, barH);
+          ctx.fillText(textBar.filled, cursorX, y);
+          cursorX += ctx.measureText(textBar.filled).width;
         }
-        rightReserve = barW + Math.round(14 * dpr);
+        if (textBar.empty.length > 0) {
+          cursorX += ctx.measureText(textBar.empty).width;
+        }
+        ctx.fillStyle = `rgba(182, 190, 210, ${0.52 * dimAlpha})`;
+        ctx.fillText(bracketClose, cursorX, y);
+        cursorX += ctx.measureText(bracketClose).width;
+        ctx.fillStyle = `rgba(182, 190, 210, ${0.68 * dimAlpha})`;
+        ctx.fillText(clockSuffix, cursorX, y);
+        rightReserve = totalW + Math.round(14 * dpr);
       } else {
         const timeStr = `${hud.progressPct} \xB7 ${hud.clockText}`;
         const timeW = ctx.measureText(timeStr).width;
@@ -1486,7 +1513,14 @@ void main() {
   }
 
   // src/controls.ts
-  var RAMP_STYLES = ["code", "classic", "minimal"];
+  var RAMP_STYLES = [
+    "code",
+    "classic",
+    "minimal",
+    "blocks",
+    "katakana",
+    "binary"
+  ];
   var CAPTION_STYLES = ["off", "text", "swatches", "bar"];
   var PCT_SLIDERS = [
     ["ambientWash", 150],

@@ -2,7 +2,14 @@ import type { AsciiRampStyle, AsciiSettings, CaptionStyle } from './ascii/config
 import type { AsciiRenderer } from './ascii/renderer';
 import { requireEl } from './dom';
 
-const RAMP_STYLES: readonly AsciiRampStyle[] = ['code', 'classic', 'minimal'];
+const RAMP_STYLES: readonly AsciiRampStyle[] = [
+  'code',
+  'classic',
+  'minimal',
+  'blocks',
+  'katakana',
+  'binary',
+];
 const CAPTION_STYLES: readonly CaptionStyle[] = ['off', 'text', 'swatches', 'bar'];
 
 const PCT_SLIDERS = [

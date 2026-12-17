@@ -1,5 +1,8 @@
 import { CaptionStyle, FONT_STACK } from './config';
+import { formatTextProgressBar } from './math';
 import type { CoverRect, Rgb01 } from './math';
+
+const BAR_SLOTS = 12;
 
 export interface HudState {
   hasImage: boolean;
@@ -98,7 +101,8 @@ export function createHudOverlay(): HudOverlay {
             .join(';')
         : '';
 
-    const ratioKey = captionStyle === 'bar' ? hud.progressRatio.toFixed(3) : '';
+    const textBar =
+      captionStyle === 'bar' ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS) : null;
     const nextKey = active
       ? [
           width,
@@ -109,7 +113,7 @@ export function createHudOverlay(): HudOverlay {
           hud.paused ? '1' : '0',
           hud.title,
           hud.artist,
-          captionStyle === 'bar' ? ratioKey : `${hud.progressPct}|${hud.clockText}`,
+          textBar ? `${textBar.filled.length}|${hud.clockText}` : `${hud.progressPct}|${hud.clockText}`,
           captionStyle,
           saturation.toFixed(2),
           swatchKey,
@@ -134,24 +138,39 @@ export function createHudOverlay(): HudOverlay {
 
     let rightReserve = 0;
 
-    if (captionStyle === 'bar') {
-      const barW = Math.min(Math.round(rect.width * 0.28), Math.round(140 * dpr));
-      const barH = Math.max(2, Math.round(4 * dpr));
-      const barX = rightX - barW;
-      const barY = Math.round(y - barH / 2);
+    if (textBar) {
+      // Right side: [######      ] mm:ss / mm:ss
+      const bracketOpen = '[';
+      const bracketClose = ']';
+      const clockSuffix = ` ${hud.clockText}`;
+      const fullText = `${bracketOpen}${textBar.filled}${textBar.empty}${bracketClose}${clockSuffix}`;
+      const totalW = ctx.measureText(fullText).width;
 
-      // Subtle track + phosphor progress fill
-      ctx.fillStyle = `rgba(182, 190, 210, ${0.18 * dimAlpha})`;
-      ctx.fillRect(barX, barY, barW, barH);
+      let cursorX = rightX - totalW;
+      ctx.textAlign = 'left';
 
-      const clampedRatio = Math.min(1, Math.max(0, hud.progressRatio));
-      const fillW = Math.round(barW * clampedRatio);
-      if (fillW > 0) {
+      ctx.fillStyle = `rgba(182, 190, 210, ${0.52 * dimAlpha})`;
+      ctx.fillText(bracketOpen, cursorX, y);
+      cursorX += ctx.measureText(bracketOpen).width;
+
+      if (textBar.filled.length > 0) {
         ctx.fillStyle = toCssRgb(accent, 0.92 * dimAlpha);
-        ctx.fillRect(barX, barY, fillW, barH);
+        ctx.fillText(textBar.filled, cursorX, y);
+        cursorX += ctx.measureText(textBar.filled).width;
       }
 
-      rightReserve = barW + Math.round(14 * dpr);
+      if (textBar.empty.length > 0) {
+        cursorX += ctx.measureText(textBar.empty).width;
+      }
+
+      ctx.fillStyle = `rgba(182, 190, 210, ${0.52 * dimAlpha})`;
+      ctx.fillText(bracketClose, cursorX, y);
+      cursorX += ctx.measureText(bracketClose).width;
+
+      ctx.fillStyle = `rgba(182, 190, 210, ${0.68 * dimAlpha})`;
+      ctx.fillText(clockSuffix, cursorX, y);
+
+      rightReserve = totalW + Math.round(14 * dpr);
     } else {
       // Right side: t XX.XX% · mm:ss / mm:ss
       const timeStr = `${hud.progressPct} · ${hud.clockText}`;

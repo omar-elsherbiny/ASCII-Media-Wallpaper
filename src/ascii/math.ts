@@ -229,3 +229,19 @@ export function pickAmbientColors(
 
   return [picked[0], picked[1], picked[2]];
 }
+
+export interface TextProgressBar {
+  filled: string;
+  empty: string;
+}
+
+/** Split a 0..1 ratio into `#` and space runs for a monospace `[######      ]` bar. */
+export function formatTextProgressBar(ratio: number, slots = 12): TextProgressBar {
+  const safeSlots = Math.max(1, Math.round(slots));
+  const clamped = Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+  const filledCount = Math.round(clamped * safeSlots);
+  return {
+    filled: '#'.repeat(filledCount),
+    empty: ' '.repeat(safeSlots - filledCount),
+  };
+}

@@ -1,7 +1,7 @@
 // ASCII and CRT/VHS look. User-facing settings come from Wallpaper Engine (project.json).
 // Everything in TUNING is a fixed, hand-tuned value that works across very different covers.
 
-export type AsciiRampStyle = 'code' | 'classic' | 'minimal';
+export type AsciiRampStyle = 'code' | 'classic' | 'minimal' | 'blocks' | 'katakana' | 'binary';
 
 export type CaptionStyle = 'off' | 'text' | 'swatches' | 'bar';
 
@@ -10,7 +10,7 @@ export interface AsciiSettings {
   cellSize: number;
   /** Color saturation. 1 = original, 0 = black and white. */
   saturation: number;
-  /** Glyph set used for the brightness ramp (temporary, for comparing styles). */
+  /** Glyph set used for the brightness ramp. */
   rampStyle: AsciiRampStyle;
   /** In-universe track caption layout beneath the ASCII art. */
   captionStyle: CaptionStyle;
@@ -55,12 +55,18 @@ export const RAMP_CANDIDATES: Record<AsciiRampStyle, string> = {
   code: " .'`^,:;i!~+_-?1tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
   classic: ' .,:;i1tfLCG08@',
   minimal: ' .:-=+*#%@',
+  blocks: ' ░▒▓█',
+  katakana: ' .·:ｦｱｳｴｵｶｷｹｺｻｼｽｾｿﾀﾂﾃﾅﾆﾇﾈﾊﾋﾎﾏﾐﾑﾒﾓﾔﾕﾗﾘﾜ',
+  binary: ' .01',
 };
 
 export const RAMP_LEVELS: Record<AsciiRampStyle, number> = {
   code: 20,
   classic: 15,
   minimal: 10,
+  blocks: 5,
+  katakana: 16,
+  binary: 4,
 };
 
 export const FONT_STACK = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';

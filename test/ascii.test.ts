@@ -3,10 +3,13 @@ import {
   computeCoverRect,
   computeExposure,
   computeGrid,
+  formatTextProgressBar,
   hexToRgb01,
   pickAmbientColors,
   pickEvenRamp,
 } from '../src/ascii/math';
+import { RAMP_CANDIDATES, RAMP_LEVELS } from '../src/ascii/config';
+import type { AsciiRampStyle } from '../src/ascii/config';
 import { clearTrackState, createInitialState } from '../src/state';
 
 function check(condition: boolean, message: string): void {
@@ -95,6 +98,25 @@ function check(condition: boolean, message: string): void {
   check(s.thumbnail.src === '', 'clearTrackState clears thumbnail');
   check(s.timeline.duration === 0, 'clearTrackState clears duration');
   check(s.local.colorThiefDominant === null, 'clearTrackState clears ColorThief');
+}
+
+// formatTextProgressBar & ramp definitions
+{
+  const half = formatTextProgressBar(0.5, 12);
+  check(half.filled === '######' && half.empty === '      ', '50% fills 6 of 12 slots');
+  const clampedLow = formatTextProgressBar(-0.2, 12);
+  check(clampedLow.filled === '' && clampedLow.empty.length === 12, 'clamps negative ratio to 0');
+  const clampedHigh = formatTextProgressBar(1.8, 12);
+  check(clampedHigh.filled === '#'.repeat(12) && clampedHigh.empty === '', 'clamps >1 ratio to full');
+  const nanBar = formatTextProgressBar(Number.NaN, 12);
+  check(nanBar.filled === '' && nanBar.empty.length === 12, 'NaN ratio renders empty bar');
+
+  const expectedRamps: AsciiRampStyle[] = ['code', 'classic', 'minimal', 'blocks', 'katakana', 'binary'];
+  for (const style of expectedRamps) {
+    const unique = new Set(RAMP_CANDIDATES[style]);
+    check(unique.has(' '), `${style} ramp includes space for empty dark cells`);
+    check(unique.size >= RAMP_LEVELS[style], `${style} has enough unique glyphs for its level count`);
+  }
 }
 
 console.log('ALL HELPER TESTS PASSED');
