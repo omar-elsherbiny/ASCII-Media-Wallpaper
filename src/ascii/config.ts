@@ -5,7 +5,7 @@ export type AsciiRampStyle = 'code' | 'classic' | 'minimal' | 'blocks' | 'kataka
 
 export type CaptionStyle = 'off' | 'text' | 'swatches' | 'bar';
 
-export type TransitionStyle = 'none' | 'scanline' | 'decode' | 'beam';
+export type TransitionStyle = 'none' | 'scanline' | 'decode' | 'beam' | 'signal';
 
 export type IdleMode = 'off' | 'prompt' | 'matrix' | 'waves';
 
@@ -81,13 +81,17 @@ export const RAMP_LEVELS: Record<AsciiRampStyle, number> = {
 
 export const FONT_STACK = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
 
-export const TRANSITION_DURATION_MS = {
-  switch: 720,
-  enter: 650,
-  exit: 450,
-} as const;
+export const TRANSITION_DURATIONS_MS: Record<
+  Exclude<TransitionStyle, 'none'>,
+  { switch: number; enter: number; exit: number }
+> = {
+  scanline: { switch: 1050, enter: 900, exit: 600 },
+  decode: { switch: 1150, enter: 950, exit: 650 },
+  beam: { switch: 1350, enter: 950, exit: 700 },
+  signal: { switch: 1450, enter: 1100, exit: 700 },
+};
 
-export const TYPEWRITER_DURATION_MS = 650;
+export const TYPEWRITER_DURATION_MS = 850;
 
 /** Side length of the scratch canvas used to measure a cover's brightness range. */
 export const EXPOSURE_SAMPLE_SIZE = 96;

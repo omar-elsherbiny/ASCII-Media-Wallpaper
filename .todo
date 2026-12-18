@@ -1,11 +1,13 @@
-- idle animation vhs, matrix, code, last
-- transition
-
 - mouse effects
 - audio response
 
 - tv overlay
 
-- clear debug
-- category the settings
+- smoother pause transition
+- change scanline print
+- glyph decode alt
+- CRT powerbeam transition longer
+
 - cull ascii ramps
+- category the settings
+- clear debug

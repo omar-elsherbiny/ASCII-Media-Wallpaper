@@ -21,6 +21,7 @@ export interface HudPaintOptions {
   captionStyle: CaptionStyle;
   saturation: number;
   captionReveal: number;
+  hudDimAlpha: number;
   idleMode: IdleMode;
   idleAlpha: number;
   promptCursorOn: boolean;
@@ -208,7 +209,7 @@ export function createHudOverlay(): HudOverlay {
         dpr,
         `${rect.x},${rect.y},${rect.width},${rect.height}`,
         hud.playing ? '1' : '0',
-        hud.paused ? '1' : '0',
+        opts.hudDimAlpha.toFixed(2),
         typed.titleShown,
         typed.artistShown,
         typed.showCursor ? '1' : '0',
@@ -245,7 +246,8 @@ export function createHudOverlay(): HudOverlay {
 
     if (!showTrackHud || !rect || !typed) return true;
 
-    const dimAlpha = hud.paused ? 0.52 : 1;
+    const dimAlpha = Math.min(1, Math.max(0.2, opts.hudDimAlpha));
+    const dotFade = Math.min(1, Math.max(0, (dimAlpha - 0.52) / (1.0 - 0.52)));
     const fontPx = Math.round(11 * dpr);
     ctx.font = `${fontPx}px ${FONT_STACK}`;
     ctx.textBaseline = 'middle';
@@ -318,7 +320,7 @@ export function createHudOverlay(): HudOverlay {
     // Left side: status dot + typewriter title · artist (+ cursor while typing)
     const dotR = 2.6 * dpr;
     const dotX = leftX + dotR;
-    ctx.fillStyle = toCssRgb(accent, (hud.paused ? 0.4 : 0.95) * dimAlpha);
+    ctx.fillStyle = toCssRgb(accent, (0.4 + 0.55 * dotFade) * dimAlpha);
     ctx.beginPath();
     ctx.arc(dotX, y, dotR, 0, Math.PI * 2);
     ctx.fill();

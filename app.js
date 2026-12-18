@@ -220,12 +220,13 @@
     binary: 4
   };
   var FONT_STACK = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
-  var TRANSITION_DURATION_MS = {
-    switch: 720,
-    enter: 650,
-    exit: 450
+  var TRANSITION_DURATIONS_MS = {
+    scanline: { switch: 1050, enter: 900, exit: 600 },
+    decode: { switch: 1150, enter: 950, exit: 650 },
+    beam: { switch: 1350, enter: 950, exit: 700 },
+    signal: { switch: 1450, enter: 1100, exit: 700 }
   };
-  var TYPEWRITER_DURATION_MS = 650;
+  var TYPEWRITER_DURATION_MS = 850;
   var EXPOSURE_SAMPLE_SIZE = 96;
 
   // src/ascii/math.ts
@@ -395,6 +396,10 @@
     const pad = (n) => String(n).padStart(2, "0");
     return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
   }
+  function computeHudDimAlpha(coverAlpha) {
+    const t = Number.isFinite(coverAlpha) ? Math.min(1, Math.max(0, (coverAlpha - 0.45) / (1 - 0.45))) : 1;
+    return 0.52 + (1 - 0.52) * t;
+  }
 
   // src/ascii/atlas.ts
   function buildAtlas(cellH, rampStyle) {
@@ -560,7 +565,7 @@
           dpr,
           `${rect.x},${rect.y},${rect.width},${rect.height}`,
           hud.playing ? "1" : "0",
-          hud.paused ? "1" : "0",
+          opts.hudDimAlpha.toFixed(2),
           typed.titleShown,
           typed.artistShown,
           typed.showCursor ? "1" : "0",
@@ -592,7 +597,8 @@
         return true;
       }
       if (!showTrackHud || !rect || !typed) return true;
-      const dimAlpha = hud.paused ? 0.52 : 1;
+      const dimAlpha = Math.min(1, Math.max(0.2, opts.hudDimAlpha));
+      const dotFade = Math.min(1, Math.max(0, (dimAlpha - 0.52) / (1 - 0.52)));
       const fontPx = Math.round(11 * dpr);
       ctx.font = `${fontPx}px ${FONT_STACK}`;
       ctx.textBaseline = "middle";
@@ -652,7 +658,7 @@
       }
       const dotR = 2.6 * dpr;
       const dotX = leftX + dotR;
-      ctx.fillStyle = toCssRgb(accent, (hud.paused ? 0.4 : 0.95) * dimAlpha);
+      ctx.fillStyle = toCssRgb(accent, (0.4 + 0.55 * dotFade) * dimAlpha);
       ctx.beginPath();
       ctx.arc(dotX, y, dotR, 0, Math.PI * 2);
       ctx.fill();
@@ -882,7 +888,7 @@ uniform float u_sharpen;
 uniform float u_chromaWeight;
 uniform float u_saturation;
 
-uniform int u_transMode;        // 0=none, 1=scanline, 2=decode, 3=beam
+uniform int u_transMode;        // 0=none, 1=scanline, 2=decode, 3=beam, 4=signal
 uniform float u_transProgress;  // 0..1
 uniform int u_transKind;        // 0=switch, 1=enter, 2=exit
 uniform float u_transSeed;
@@ -1190,33 +1196,33 @@ void main() {
     ? max(u_coverOrigin.y + u_coverSize.y, u_prevOrigin.y + u_prevSize.y)
     : (u_hasImage == 1 ? u_coverOrigin.y + u_coverSize.y : u_prevOrigin.y + u_prevSize.y);
 
-  // 1. Scanline Print: top-to-bottom CRT sweep with leading glyph scramble & write beam.
+  // 1. Scanline Print: left-to-right CRT column sweep with leading glyph scramble & write beam.
   if (u_transMode == 1) {
-    float scanY = mix(float(maxY), float(minY), u_transProgress);
-    float dist = abs(gl_FragCoord.y - scanY);
-    float band = smoothstep(float(u_cell.y) * 2.6, 0.0, dist);
-    float tick = floor(u_transProgress * 22.0);
-    bool inCols = px.x >= minX && px.x < maxX;
+    float scanX = mix(float(minX), float(maxX), u_transProgress);
+    float dist = abs(gl_FragCoord.x - scanX);
+    float band = smoothstep(float(u_cell.x) * 3.5, 0.0, dist);
+    float tick = floor(u_transProgress * 28.0);
+    bool inRows = px.y >= minY && px.y < maxY;
 
-    bool written = gl_FragCoord.y >= scanY;
+    bool written = gl_FragCoord.x <= scanX;
     vec3 col = backdrop;
     if (written) {
       if (u_hasImage == 1) {
         vec4 dst = evalCover(
           px, u_image, u_coverOrigin, u_coverSize, u_grid, u_imageSize,
-          u_expLow, u_expHigh, u_coverAlpha, inCols ? band * 0.85 : 0.0, tick
+          u_expLow, u_expHigh, u_coverAlpha, inRows ? band * 0.85 : 0.0, tick
         );
         col = mix(backdrop, dst.rgb, dst.a);
       }
     } else if (u_hasPrev == 1) {
       vec4 src = evalCover(
         px, u_prevImage, u_prevOrigin, u_prevSize, u_prevGrid, u_prevImageSize,
-        u_prevExpLow, u_prevExpHigh, u_prevAlpha, inCols ? band * 0.85 : 0.0, tick
+        u_prevExpLow, u_prevExpHigh, u_prevAlpha, inRows ? band * 0.85 : 0.0, tick
       );
       col = mix(backdrop, src.rgb, src.a);
     }
 
-    if (px.x >= minX - u_cell.x * 2 && px.x < maxX + u_cell.x * 2) {
+    if (px.y >= minY - u_cell.y && px.y < maxY + u_cell.y) {
       float edgeEnv = sin(u_transProgress * 3.14159);
       col += applySat(vec3(0.70, 0.92, 1.0)) * band * 0.36 * edgeEnv;
     }
@@ -1224,7 +1230,7 @@ void main() {
     return;
   }
 
-  // 2. Glyph Decode: per-cell random scramble locking cleanly into destination.
+  // 2. Glyph Decode: clean per-cell cyan scramble wave locking into destination.
   if (u_transMode == 2) {
     vec2 gCell = floor(gl_FragCoord.xy / vec2(u_cell));
     float normY = clamp((float(maxY) - gl_FragCoord.y) / max(1.0, float(maxY - minY)), 0.0, 1.0);
@@ -1257,35 +1263,151 @@ void main() {
     return;
   }
 
-  // 3. CRT Power Beam: horizontal phosphor collapse and expand.
+  // 4. Signal Lock: corrupted-VRAM color & full-ramp scramble with decelerating stutter and late relapses.
+  if (u_transMode == 4) {
+    bool inCurr = u_hasImage == 1 &&
+      px.x >= u_coverOrigin.x && px.x < u_coverOrigin.x + u_coverSize.x &&
+      px.y >= u_coverOrigin.y && px.y < u_coverOrigin.y + u_coverSize.y;
+    bool inPrev = u_hasPrev == 1 &&
+      px.x >= u_prevOrigin.x && px.x < u_prevOrigin.x + u_prevSize.x &&
+      px.y >= u_prevOrigin.y && px.y < u_prevOrigin.y + u_prevSize.y;
+
+    if (!inCurr && !inPrev) {
+      outColor = vec4(backdrop, 1.0);
+      return;
+    }
+
+    ivec2 gridOrigin = inCurr ? u_coverOrigin : u_prevOrigin;
+    ivec2 localPx = px - gridOrigin;
+    ivec2 cell = localPx / u_cell;
+    ivec2 inCell = localPx - cell * u_cell;
+
+    vec2 gCell = vec2(cell);
+    float cellRand = hash12(gCell + u_transSeed);
+    float cellRand2 = hash12(gCell * 1.93 + u_transSeed + 17.3);
+    float cellRand3 = hash12(gCell * 0.71 + u_transSeed + 41.9);
+
+    float startTime = cellRand2 * 0.14;
+    float lockTime = cellRand > 0.85
+      ? 0.78 + ((cellRand - 0.85) / 0.15) * 0.19
+      : 0.26 + (cellRand / 0.85) * 0.56;
+
+    if (u_transProgress < startTime) {
+      if (inPrev) {
+        vec4 src = evalCover(
+          px, u_prevImage, u_prevOrigin, u_prevSize, u_prevGrid, u_prevImageSize,
+          u_prevExpLow, u_prevExpHigh, u_prevAlpha, 0.0, 0.0
+        );
+        outColor = vec4(mix(backdrop, src.rgb, src.a), 1.0);
+      } else {
+        outColor = vec4(backdrop, 1.0);
+      }
+      return;
+    }
+
+    bool hasRelapse = cellRand3 > 0.88 && lockTime < 0.89;
+    bool inRelapse = hasRelapse &&
+      u_transProgress >= lockTime + 0.03 &&
+      u_transProgress < lockTime + 0.09;
+
+    if (u_transProgress < lockTime || inRelapse) {
+      float s = clamp((u_transProgress - startTime) / max(0.05, lockTime - startTime), 0.0, 1.0);
+      float stutterStep = inRelapse
+        ? 99.0 + floor(cellRand2 * 13.0)
+        : floor((1.0 - pow(1.0 - s, 2.2)) * 18.0);
+
+      // Exit fades cells out as they drop off toward lockTime.
+      if (u_hasImage == 0 && s > 0.65 && hash12(gCell + stutterStep * 0.41 + u_transSeed) < (s - 0.65) / 0.35) {
+        outColor = vec4(backdrop, 1.0);
+        return;
+      }
+
+      float pickPick = hash12(gCell * 1.13 + stutterStep * 0.37 + u_transSeed);
+      bool useCurrTex = u_hasImage == 1 && (u_hasPrev == 0 || pickPick < smoothstep(0.1, 0.9, s));
+
+      vec2 vramUv = clamp(
+        vec2(
+          hash12(gCell * 1.31 + stutterStep * 0.71 + u_transSeed),
+          hash12(gCell * 2.17 + stutterStep * 1.19 + u_transSeed)
+        ),
+        vec2(0.05),
+        vec2(0.95)
+      );
+      vec3 rawCol = useCurrTex
+        ? textureLod(u_image, vramUv, 2.0).rgb
+        : textureLod(u_prevImage, vramUv, 2.0).rgb;
+      float eLow = useCurrTex ? u_expLow : u_prevExpLow;
+      float eHigh = useCurrTex ? u_expHigh : u_prevExpHigh;
+
+      float l = clamp((brightness(rawCol) - eLow) / max(0.05, eHigh - eLow), 0.0, 1.0);
+      vec3 ink = applySat(clamp(rawCol / max(eHigh, 0.25), 0.0, 1.0));
+      float m = max(max(ink.r, ink.g), ink.b);
+      vec3 hue = m > 0.001 ? ink / m : vec3(1.0);
+      ink = hue * mix(m, 1.0, LIFT * smoothstep(0.0, 0.85, max(l, 0.25)));
+
+      float steps = float(max(1, u_glyphCount - 1));
+      float gRand = hash12(gCell * 1.7 + stutterStep * 1.31 + u_transSeed);
+      int idx = clamp(1 + int(floor(gRand * steps)), 0, max(0, u_glyphCount - 1));
+      float coverage = texelFetch(
+        u_atlas,
+        ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
+        0
+      ).a;
+
+      float envAlpha = u_hasImage == 0
+        ? u_prevAlpha * (1.0 - smoothstep(0.65, 1.0, s))
+        : (u_hasPrev == 0 ? u_coverAlpha * smoothstep(0.0, 0.25, s) : mix(u_prevAlpha, u_coverAlpha, s));
+
+      outColor = vec4(mix(backdrop, ink, coverage * envAlpha), 1.0);
+      return;
+    }
+
+    // Locked solid into destination (+ brief subtle phosphor click highlight).
+    if (inCurr) {
+      vec4 dst = evalCover(
+        px, u_image, u_coverOrigin, u_coverSize, u_grid, u_imageSize,
+        u_expLow, u_expHigh, u_coverAlpha, 0.0, 0.0
+      );
+      float lockAge = max(0.0, u_transProgress - (hasRelapse ? lockTime + 0.09 : lockTime));
+      float clickBoost = exp(-lockAge * 36.0) * 0.16;
+      vec3 finalInk = dst.rgb + dst.rgb * clickBoost;
+      outColor = vec4(clamp(mix(backdrop, finalInk, dst.a), 0.0, 1.0), 1.0);
+    } else {
+      outColor = vec4(backdrop, 1.0);
+    }
+    return;
+  }
+
+  // 3. CRT Power Beam: deliberate horizontal phosphor collapse, center dot hold, and expand.
   vec3 col = backdrop;
   if (u_transKind == 0) {
-    // Switch: prev collapses to line (0..0.46), brief spark (0.46..0.54), curr expands (0.54..1)
-    if (u_transProgress < 0.46 && u_hasPrev == 1) {
-      float t = clamp(u_transProgress / 0.46, 0.0, 1.0);
+    // Switch: prev collapses to line (0..0.44), center dot hold (0.44..0.56), curr expands (0.56..1)
+    if (u_transProgress < 0.44 && u_hasPrev == 1) {
+      float t = clamp(u_transProgress / 0.44, 0.0, 1.0);
       float sy = max(0.015, 1.0 - t * t);
-      float sx = 1.0 + 0.14 * sin(t * 3.14159) - 0.82 * pow(t, 3.0);
+      float sx = 1.0 + 0.14 * sin(t * 3.14159) - 0.84 * pow(t, 3.0);
       vec4 s = evalBeamSample(
         px, u_prevImage, u_prevOrigin, u_prevSize, u_prevGrid, u_prevImageSize,
         u_prevExpLow, u_prevExpHigh, u_prevAlpha, sx, sy
       );
       col = mix(backdrop, s.rgb, s.a * (1.0 - 0.35 * t));
       col += beamLineGlow(px, u_prevOrigin, u_prevSize, t, 0.65 * smoothstep(0.15, 0.95, t));
-    } else if (u_transProgress > 0.54 && u_hasImage == 1) {
-      float t = clamp((u_transProgress - 0.54) / 0.46, 0.0, 1.0);
+    } else if (u_transProgress > 0.56 && u_hasImage == 1) {
+      float t = clamp((u_transProgress - 0.56) / 0.44, 0.0, 1.0);
       float open = smoothstep(0.0, 1.0, t);
       float sy = max(0.015, open * open);
-      float sx = 0.22 + 0.78 * smoothstep(0.0, 0.55, t);
+      float sx = 0.20 + 0.80 * smoothstep(0.0, 0.55, t);
       vec4 d = evalBeamSample(
         px, u_image, u_coverOrigin, u_coverSize, u_grid, u_imageSize,
         u_expLow, u_expHigh, u_coverAlpha, sx, sy
       );
       col = mix(backdrop, d.rgb, d.a * smoothstep(0.0, 0.3, t));
-      col += beamLineGlow(px, u_coverOrigin, u_coverSize, 1.0 - open, 0.65 * (1.0 - open));
+      col += beamLineGlow(px, u_coverOrigin, u_coverSize, 1.0 - open, 0.68 * (1.0 - open));
     } else {
       ivec2 midOrigin = u_hasImage == 1 ? u_coverOrigin : u_prevOrigin;
       ivec2 midSize = u_hasImage == 1 ? u_coverSize : u_prevSize;
-      col += beamLineGlow(px, midOrigin, midSize, 0.98, 0.85);
+      float holdPulse = 0.78 + 0.22 * sin(((u_transProgress - 0.44) / 0.12) * 3.14159);
+      col += beamLineGlow(px, midOrigin, midSize, 0.985, 0.92 * holdPulse);
     }
   } else if (u_transKind == 1 && u_hasImage == 1) {
     // Enter: open from horizontal CRT beam into new cover
@@ -1347,7 +1469,8 @@ void main() {
     none: 0,
     scanline: 1,
     decode: 2,
-    beam: 3
+    beam: 3,
+    signal: 4
   };
   var IDLE_MODE_ID = {
     off: 0,
@@ -1559,7 +1682,7 @@ void main() {
     let prevW = 0;
     let prevH = 0;
     let prevExposure = IDENTITY_EXPOSURE;
-    let prevPaused = false;
+    let prevCoverAlpha = 1;
     let transActive = false;
     let transKind = 0;
     let transMode = "none";
@@ -1588,6 +1711,9 @@ void main() {
     let currentWashStrength = 0;
     let targetWashStrength = 0;
     let washTransitioning = false;
+    let currentCoverAlpha = 1;
+    let targetCoverAlpha = 1;
+    let coverAlphaTransitioning = false;
     let paletteSwatches = [];
     let hudAccent = [...DEFAULT_ACCENT];
     let hudState = {
@@ -1634,7 +1760,7 @@ void main() {
       prevW = imageW;
       prevH = imageH;
       prevExposure = exposure;
-      prevPaused = paused;
+      prevCoverAlpha = currentCoverAlpha;
     }
     function startTransition(kind, now) {
       if (settings.transitionStyle === "none") {
@@ -1645,7 +1771,8 @@ void main() {
       transKind = kind;
       transMode = settings.transitionStyle;
       transStartMs = now;
-      transDurationMs = kind === 0 ? TRANSITION_DURATION_MS.switch : kind === 1 ? TRANSITION_DURATION_MS.enter : TRANSITION_DURATION_MS.exit;
+      const durations = TRANSITION_DURATIONS_MS[transMode];
+      transDurationMs = kind === 0 ? durations.switch : kind === 1 ? durations.enter : durations.exit;
       transSeed = (transSeed + 1.37) % 97;
       transActive = true;
       sceneDirty = true;
@@ -1763,6 +1890,7 @@ void main() {
           captionStyle: settings.captionStyle,
           saturation: settings.saturation,
           captionReveal,
+          hudDimAlpha: computeHudDimAlpha(currentCoverAlpha),
           idleMode: settings.idleMode,
           idleAlpha,
           promptCursorOn: cursorOn,
@@ -1804,7 +1932,7 @@ void main() {
         gl.uniform2i(u.u_coverSize, 0, 0);
         gl.uniform1i(u.u_hasImage, 0);
       }
-      gl.uniform1f(u.u_coverAlpha, paused ? 0.45 : 1);
+      gl.uniform1f(u.u_coverAlpha, currentCoverAlpha);
       gl.uniform2f(u.u_grid, rect ? rect.cols : 1, rect ? rect.rows : 1);
       gl.uniform2f(u.u_imageSize, Math.max(1, imageW), Math.max(1, imageH));
       gl.uniform1f(u.u_expLow, exposure.low);
@@ -1818,7 +1946,7 @@ void main() {
         gl.uniform2i(u.u_prevSize, 0, 0);
         gl.uniform1i(u.u_hasPrev, 0);
       }
-      gl.uniform1f(u.u_prevAlpha, prevPaused ? 0.45 : 1);
+      gl.uniform1f(u.u_prevAlpha, prevCoverAlpha);
       gl.uniform2f(u.u_prevGrid, prevRect ? prevRect.cols : 1, prevRect ? prevRect.rows : 1);
       gl.uniform2f(u.u_prevImageSize, Math.max(1, prevW), Math.max(1, prevH));
       gl.uniform1f(u.u_prevExpLow, prevExposure.low);
@@ -1896,21 +2024,32 @@ void main() {
       gl.uniform2f(u.u_mouse, 0, 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
-    function advanceWashTransition(dtSec) {
-      if (!washTransitioning) return;
-      const alpha = 1 - Math.exp(-Math.min(0.1, Math.max(1e-3, dtSec)) * 8);
-      let moved = false;
-      for (let i = 0; i < 3; i++) {
-        if (lerpRgb(currentWash[i], targetWash[i], alpha)) moved = true;
+    function advanceDampers(dtSec) {
+      if (!washTransitioning && !coverAlphaTransitioning) return;
+      const alpha = 1 - Math.exp(-Math.min(0.1, Math.max(1e-3, dtSec)) * 5.5);
+      if (washTransitioning) {
+        let washMoved = false;
+        for (let i = 0; i < 3; i++) {
+          if (lerpRgb(currentWash[i], targetWash[i], alpha)) washMoved = true;
+        }
+        const sDiff = targetWashStrength - currentWashStrength;
+        if (Math.abs(sDiff) > 2e-3) {
+          currentWashStrength += sDiff * alpha;
+          washMoved = true;
+        } else {
+          currentWashStrength = targetWashStrength;
+        }
+        washTransitioning = washMoved;
       }
-      const sDiff = targetWashStrength - currentWashStrength;
-      if (Math.abs(sDiff) > 2e-3) {
-        currentWashStrength += sDiff * alpha;
-        moved = true;
-      } else {
-        currentWashStrength = targetWashStrength;
+      if (coverAlphaTransitioning) {
+        const aDiff = targetCoverAlpha - currentCoverAlpha;
+        if (Math.abs(aDiff) > 2e-3) {
+          currentCoverAlpha += aDiff * alpha;
+        } else {
+          currentCoverAlpha = targetCoverAlpha;
+          coverAlphaTransitioning = false;
+        }
       }
-      washTransitioning = moved;
       sceneDirty = true;
     }
     function advanceTimeAndTransition(now) {
@@ -1952,7 +2091,7 @@ void main() {
       const now = performance.now();
       lastDrawnMs = now;
       const { dtSec, transProgress, idleAlpha } = advanceTimeAndTransition(now);
-      advanceWashTransition(dtSec);
+      advanceDampers(dtSec);
       gl.bindVertexArray(res.vao);
       const a = ensureAtlas();
       const { width: w, height: h, ratio, rightReserve, rect, prevRect } = layout(a);
@@ -1964,13 +2103,13 @@ void main() {
       renderCompositePass(w, h, lastTimeSec);
     }
     function shouldAnimate() {
-      if (transActive || captionTypeActive || washTransitioning) return true;
+      if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning) return true;
       if (Boolean(image) && playing && settings.vhs > 0) return true;
       if (!image && settings.idleMode !== "off") return true;
       return false;
     }
     function getMinFrameGapMs() {
-      if (transActive || captionTypeActive || washTransitioning || Boolean(image) && playing) {
+      if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning || Boolean(image) && playing) {
         return 0;
       }
       if (!image && settings.idleMode === "prompt" && settings.vhs <= 0) {
@@ -2048,6 +2187,10 @@ void main() {
           snapshotActiveToPrev();
         }
         const kind = hadCover || hasPrev ? 0 : 1;
+        if (!hadCover && !hasPrev) {
+          currentCoverAlpha = targetCoverAlpha;
+          coverAlphaTransitioning = false;
+        }
         image = img;
         exposure = measureExposure(img);
         options.onExposureChange?.(exposure);
@@ -2111,10 +2254,12 @@ void main() {
       },
       setPlaybackState(nextPlaying, nextPaused) {
         if (playing === nextPlaying && paused === nextPaused) return;
-        const pauseChanged = paused !== nextPaused;
         playing = nextPlaying;
         paused = nextPaused;
-        if (pauseChanged) sceneDirty = true;
+        targetCoverAlpha = nextPaused ? 0.45 : 1;
+        if (Math.abs(targetCoverAlpha - currentCoverAlpha) > 1e-3) {
+          coverAlphaTransitioning = true;
+        }
         updateWashTarget();
         syncLoop();
         scheduleDraw();
@@ -2149,6 +2294,8 @@ void main() {
         const now = performance.now();
         if (hadActiveImage && settings.transitionStyle !== "none") {
           snapshotActiveToPrev();
+          currentCoverAlpha = targetCoverAlpha;
+          coverAlphaTransitioning = false;
           startTransition(2, now);
         } else if (!hadActiveImage && transActive && transKind === 2) {
         } else {
@@ -2156,6 +2303,8 @@ void main() {
           transActive = false;
           currentWashStrength = 0;
           washTransitioning = false;
+          currentCoverAlpha = targetCoverAlpha;
+          coverAlphaTransitioning = false;
         }
         image = null;
         grid = null;
@@ -2204,7 +2353,13 @@ void main() {
     "katakana",
     "binary"
   ];
-  var TRANSITION_STYLES = ["none", "scanline", "decode", "beam"];
+  var TRANSITION_STYLES = [
+    "none",
+    "scanline",
+    "decode",
+    "beam",
+    "signal"
+  ];
   var IDLE_MODES = ["off", "prompt", "matrix", "waves"];
   var CAPTION_STYLES = ["off", "text", "swatches", "bar"];
   var PCT_SLIDERS = [

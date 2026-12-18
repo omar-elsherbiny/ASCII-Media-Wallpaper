@@ -5,7 +5,7 @@ import {
   DEFAULT_ASCII_SETTINGS,
   EXPOSURE_SAMPLE_SIZE,
   IdleMode,
-  TRANSITION_DURATION_MS,
+  TRANSITION_DURATIONS_MS,
   TransitionStyle,
   TUNING,
   TYPEWRITER_DURATION_MS,
@@ -15,6 +15,7 @@ import {
   chromaBrightness,
   computeCoverRect,
   computeExposure,
+  computeHudDimAlpha,
   CoverRect,
   easeInOutCubic,
   Exposure,
@@ -68,6 +69,7 @@ const TRANS_MODE_ID: Record<TransitionStyle, number> = {
   scanline: 1,
   decode: 2,
   beam: 3,
+  signal: 4,
 };
 
 const IDLE_MODE_ID: Record<IdleMode, number> = {
@@ -299,7 +301,7 @@ export function createAsciiRenderer(
   let prevW = 0;
   let prevH = 0;
   let prevExposure: Exposure = IDENTITY_EXPOSURE;
-  let prevPaused = false;
+  let prevCoverAlpha = 1.0;
 
   // Transition clock (0 = switch, 1 = enter, 2 = exit)
   let transActive = false;
@@ -321,7 +323,7 @@ export function createAsciiRenderer(
   let playing = false;
   let paused = false;
 
-  // ColorThief ambient state with smooth crossfade between tracks
+  // ColorThief ambient & pause glow state with smooth ~550ms CRT phosphor crossfades
   let currentWash: [Rgb01, Rgb01, Rgb01] = [
     [0, 0, 0],
     [0, 0, 0],
@@ -335,6 +337,10 @@ export function createAsciiRenderer(
   let currentWashStrength = 0;
   let targetWashStrength = 0;
   let washTransitioning = false;
+
+  let currentCoverAlpha = 1.0;
+  let targetCoverAlpha = 1.0;
+  let coverAlphaTransitioning = false;
 
   let paletteSwatches: Rgb01[] = [];
   let hudAccent: Rgb01 = [...DEFAULT_ACCENT];
@@ -390,7 +396,7 @@ export function createAsciiRenderer(
     prevW = imageW;
     prevH = imageH;
     prevExposure = exposure;
-    prevPaused = paused;
+    prevCoverAlpha = currentCoverAlpha;
   }
 
   function startTransition(kind: 0 | 1 | 2, now: number): void {
@@ -402,12 +408,8 @@ export function createAsciiRenderer(
     transKind = kind;
     transMode = settings.transitionStyle;
     transStartMs = now;
-    transDurationMs =
-      kind === 0
-        ? TRANSITION_DURATION_MS.switch
-        : kind === 1
-          ? TRANSITION_DURATION_MS.enter
-          : TRANSITION_DURATION_MS.exit;
+    const durations = TRANSITION_DURATIONS_MS[transMode];
+    transDurationMs = kind === 0 ? durations.switch : kind === 1 ? durations.enter : durations.exit;
     transSeed = ((transSeed + 1.37) % 97.0);
     transActive = true;
     sceneDirty = true;
@@ -557,6 +559,7 @@ export function createAsciiRenderer(
         captionStyle: settings.captionStyle,
         saturation: settings.saturation,
         captionReveal,
+        hudDimAlpha: computeHudDimAlpha(currentCoverAlpha),
         idleMode: settings.idleMode,
         idleAlpha,
         promptCursorOn: cursorOn,
@@ -610,7 +613,7 @@ export function createAsciiRenderer(
       gl.uniform2i(u.u_coverSize, 0, 0);
       gl.uniform1i(u.u_hasImage, 0);
     }
-    gl.uniform1f(u.u_coverAlpha, paused ? 0.45 : 1.0);
+    gl.uniform1f(u.u_coverAlpha, currentCoverAlpha);
     gl.uniform2f(u.u_grid, rect ? rect.cols : 1, rect ? rect.rows : 1);
     gl.uniform2f(u.u_imageSize, Math.max(1, imageW), Math.max(1, imageH));
     gl.uniform1f(u.u_expLow, exposure.low);
@@ -625,7 +628,7 @@ export function createAsciiRenderer(
       gl.uniform2i(u.u_prevSize, 0, 0);
       gl.uniform1i(u.u_hasPrev, 0);
     }
-    gl.uniform1f(u.u_prevAlpha, prevPaused ? 0.45 : 1.0);
+    gl.uniform1f(u.u_prevAlpha, prevCoverAlpha);
     gl.uniform2f(u.u_prevGrid, prevRect ? prevRect.cols : 1, prevRect ? prevRect.rows : 1);
     gl.uniform2f(u.u_prevImageSize, Math.max(1, prevW), Math.max(1, prevH));
     gl.uniform1f(u.u_prevExpLow, prevExposure.low);
@@ -721,21 +724,35 @@ export function createAsciiRenderer(
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
 
-  function advanceWashTransition(dtSec: number): void {
-    if (!washTransitioning) return;
-    const alpha = 1 - Math.exp(-Math.min(0.1, Math.max(0.001, dtSec)) * 8);
-    let moved = false;
-    for (let i = 0; i < 3; i++) {
-      if (lerpRgb(currentWash[i], targetWash[i], alpha)) moved = true;
+  function advanceDampers(dtSec: number): void {
+    if (!washTransitioning && !coverAlphaTransitioning) return;
+    const alpha = 1 - Math.exp(-Math.min(0.1, Math.max(0.001, dtSec)) * 5.5);
+
+    if (washTransitioning) {
+      let washMoved = false;
+      for (let i = 0; i < 3; i++) {
+        if (lerpRgb(currentWash[i], targetWash[i], alpha)) washMoved = true;
+      }
+      const sDiff = targetWashStrength - currentWashStrength;
+      if (Math.abs(sDiff) > 0.002) {
+        currentWashStrength += sDiff * alpha;
+        washMoved = true;
+      } else {
+        currentWashStrength = targetWashStrength;
+      }
+      washTransitioning = washMoved;
     }
-    const sDiff = targetWashStrength - currentWashStrength;
-    if (Math.abs(sDiff) > 0.002) {
-      currentWashStrength += sDiff * alpha;
-      moved = true;
-    } else {
-      currentWashStrength = targetWashStrength;
+
+    if (coverAlphaTransitioning) {
+      const aDiff = targetCoverAlpha - currentCoverAlpha;
+      if (Math.abs(aDiff) > 0.002) {
+        currentCoverAlpha += aDiff * alpha;
+      } else {
+        currentCoverAlpha = targetCoverAlpha;
+        coverAlphaTransitioning = false;
+      }
     }
-    washTransitioning = moved;
+
     sceneDirty = true;
   }
 
@@ -787,7 +804,7 @@ export function createAsciiRenderer(
     const now = performance.now();
     lastDrawnMs = now;
     const { dtSec, transProgress, idleAlpha } = advanceTimeAndTransition(now);
-    advanceWashTransition(dtSec);
+    advanceDampers(dtSec);
 
     gl.bindVertexArray(res.vao);
     const a = ensureAtlas();
@@ -802,15 +819,21 @@ export function createAsciiRenderer(
   }
 
   function shouldAnimate(): boolean {
-    if (transActive || captionTypeActive || washTransitioning) return true;
+    if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning) return true;
     if (Boolean(image) && playing && settings.vhs > 0) return true;
     if (!image && settings.idleMode !== 'off') return true;
     return false;
   }
 
   function getMinFrameGapMs(): number {
-    if (transActive || captionTypeActive || washTransitioning || (Boolean(image) && playing)) {
-      return 0; // Full 60 fps during transitions, typewriter, wash fade, and active playback
+    if (
+      transActive ||
+      captionTypeActive ||
+      washTransitioning ||
+      coverAlphaTransitioning ||
+      (Boolean(image) && playing)
+    ) {
+      return 0; // Full 60 fps during transitions, typewriter, pause/wash fade, and active playback
     }
     if (!image && settings.idleMode === 'prompt' && settings.vhs <= 0) {
       return IDLE_PROMPT_FRAME_MS;
@@ -895,6 +918,11 @@ export function createAsciiRenderer(
       }
       const kind: 0 | 1 | 2 = hadCover || hasPrev ? 0 : 1;
 
+      if (!hadCover && !hasPrev) {
+        currentCoverAlpha = targetCoverAlpha;
+        coverAlphaTransitioning = false;
+      }
+
       image = img;
       exposure = measureExposure(img);
       options.onExposureChange?.(exposure);
@@ -963,10 +991,12 @@ export function createAsciiRenderer(
 
     setPlaybackState(nextPlaying, nextPaused) {
       if (playing === nextPlaying && paused === nextPaused) return;
-      const pauseChanged = paused !== nextPaused;
       playing = nextPlaying;
       paused = nextPaused;
-      if (pauseChanged) sceneDirty = true;
+      targetCoverAlpha = nextPaused ? 0.45 : 1.0;
+      if (Math.abs(targetCoverAlpha - currentCoverAlpha) > 0.001) {
+        coverAlphaTransitioning = true;
+      }
       updateWashTarget();
       syncLoop();
       scheduleDraw();
@@ -1013,6 +1043,8 @@ export function createAsciiRenderer(
 
       if (hadActiveImage && settings.transitionStyle !== 'none') {
         snapshotActiveToPrev();
+        currentCoverAlpha = targetCoverAlpha;
+        coverAlphaTransitioning = false;
         startTransition(2, now);
       } else if (!hadActiveImage && transActive && transKind === 2) {
         // Already running an exit transition from an earlier stop/disable callback; keep it.
@@ -1021,6 +1053,8 @@ export function createAsciiRenderer(
         transActive = false;
         currentWashStrength = 0;
         washTransitioning = false;
+        currentCoverAlpha = targetCoverAlpha;
+        coverAlphaTransitioning = false;
       }
 
       image = null;

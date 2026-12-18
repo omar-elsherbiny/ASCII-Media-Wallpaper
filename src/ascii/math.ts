@@ -281,3 +281,11 @@ export function formatClock24(date: Date): string {
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
+
+/** Keep HUD opacity lockstepped with WebGL cover glow across pause/unpause fades. */
+export function computeHudDimAlpha(coverAlpha: number): number {
+  const t = Number.isFinite(coverAlpha)
+    ? Math.min(1, Math.max(0, (coverAlpha - 0.45) / (1.0 - 0.45)))
+    : 1;
+  return 0.52 + (1.0 - 0.52) * t;
+}

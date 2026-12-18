@@ -70,7 +70,8 @@
 					{ "label": "Off", "value": "none" },
 					{ "label": "Scanline Print", "value": "scanline" },
 					{ "label": "Glyph Decode", "value": "decode" },
-					{ "label": "CRT Power Beam", "value": "beam" }
+					{ "label": "CRT Power Beam", "value": "beam" },
+					{ "label": "Signal Lock", "value": "signal" }
 				]
 			},
 			"idleMode": {

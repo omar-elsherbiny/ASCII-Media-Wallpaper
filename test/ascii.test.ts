@@ -2,6 +2,7 @@ import {
   chromaBrightness,
   computeCoverRect,
   computeExposure,
+  computeHudDimAlpha,
   computeGrid,
   easeInOutCubic,
   formatClock24,
@@ -11,8 +12,8 @@ import {
   pickEvenRamp,
   sliceTypewriter,
 } from '../src/ascii/math';
-import { RAMP_CANDIDATES, RAMP_LEVELS } from '../src/ascii/config';
-import type { AsciiRampStyle } from '../src/ascii/config';
+import { RAMP_CANDIDATES, RAMP_LEVELS, TRANSITION_DURATIONS_MS } from '../src/ascii/config';
+import type { AsciiRampStyle, TransitionStyle } from '../src/ascii/config';
 import { clearTrackState, createInitialState } from '../src/state';
 
 function check(condition: boolean, message: string): void {
@@ -142,6 +143,26 @@ function check(condition: boolean, message: string): void {
 
   const d = new Date(2026, 0, 1, 1, 5, 9);
   check(formatClock24(d) === '01:05:09', 'formatClock24 zero-pads HH:MM:SS');
+
+  // computeHudDimAlpha & TRANSITION_DURATIONS_MS
+  check(Math.abs(computeHudDimAlpha(1.0) - 1.0) < 1e-9, 'playing coverAlpha maps to 1.0 HUD');
+  check(Math.abs(computeHudDimAlpha(0.45) - 0.52) < 1e-9, 'paused coverAlpha maps to 0.52 HUD');
+  const midHud = computeHudDimAlpha(0.725);
+  check(midHud > 0.7 && midHud < 0.82, 'mid coverAlpha maps smoothly between 0.52 and 1.0');
+
+  const activeTransitions: Array<Exclude<TransitionStyle, 'none'>> = [
+    'scanline',
+    'decode',
+    'beam',
+    'signal',
+  ];
+  for (const mode of activeTransitions) {
+    const durs = TRANSITION_DURATIONS_MS[mode];
+    check(
+      durs.switch >= 1000 && durs.enter > 0 && durs.exit > 0,
+      `${mode} defines tuned switch, enter, and exit durations`
+    );
+  }
 }
 
 console.log('ALL HELPER TESTS PASSED');

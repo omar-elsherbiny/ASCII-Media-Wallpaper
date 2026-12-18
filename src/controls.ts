@@ -16,7 +16,13 @@ const RAMP_STYLES: readonly AsciiRampStyle[] = [
   'katakana',
   'binary',
 ];
-const TRANSITION_STYLES: readonly TransitionStyle[] = ['none', 'scanline', 'decode', 'beam'];
+const TRANSITION_STYLES: readonly TransitionStyle[] = [
+  'none',
+  'scanline',
+  'decode',
+  'beam',
+  'signal',
+];
 const IDLE_MODES: readonly IdleMode[] = ['off', 'prompt', 'matrix', 'waves'];
 const CAPTION_STYLES: readonly CaptionStyle[] = ['off', 'text', 'swatches', 'bar'];
 
