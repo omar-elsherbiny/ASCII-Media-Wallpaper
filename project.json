@@ -61,8 +61,32 @@
 					{ "label": "Binary", "value": "binary" }
 				]
 			},
-			"bloom": {
+			"transitionStyle": {
 				"order": 6,
+				"text": "Track Transition",
+				"type": "combo",
+				"value": "scanline",
+				"options": [
+					{ "label": "Off", "value": "none" },
+					{ "label": "Scanline Print", "value": "scanline" },
+					{ "label": "Glyph Decode", "value": "decode" },
+					{ "label": "CRT Power Beam", "value": "beam" }
+				]
+			},
+			"idleMode": {
+				"order": 7,
+				"text": "Idle Animation",
+				"type": "combo",
+				"value": "prompt",
+				"options": [
+					{ "label": "Off (Blank CRT)", "value": "off" },
+					{ "label": "Terminal Prompt", "value": "prompt" },
+					{ "label": "Matrix Rain", "value": "matrix" },
+					{ "label": "ASCII Waves", "value": "waves" }
+				]
+			},
+			"bloom": {
+				"order": 8,
 				"text": "Bloom (%)",
 				"type": "slider",
 				"value": 55,
@@ -71,7 +95,7 @@
 				"editable": true
 			},
 			"fisheye": {
-				"order": 7,
+				"order": 9,
 				"text": "Fisheye Curve (%)",
 				"type": "slider",
 				"value": 22,
@@ -80,7 +104,7 @@
 				"editable": true
 			},
 			"vhs": {
-				"order": 8,
+				"order": 10,
 				"text": "VHS Grain & Wave (%)",
 				"type": "slider",
 				"value": 35,
@@ -89,7 +113,7 @@
 				"editable": true
 			},
 			"schemecolor": {
-				"order": 9,
+				"order": 11,
 				"text": "ui_browse_properties_scheme_color",
 				"type": "color",
 				"value": "0 0 0"

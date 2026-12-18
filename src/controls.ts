@@ -1,4 +1,10 @@
-import type { AsciiRampStyle, AsciiSettings, CaptionStyle } from './ascii/config';
+import type {
+  AsciiRampStyle,
+  AsciiSettings,
+  CaptionStyle,
+  IdleMode,
+  TransitionStyle,
+} from './ascii/config';
 import type { AsciiRenderer } from './ascii/renderer';
 import { requireEl } from './dom';
 
@@ -10,6 +16,8 @@ const RAMP_STYLES: readonly AsciiRampStyle[] = [
   'katakana',
   'binary',
 ];
+const TRANSITION_STYLES: readonly TransitionStyle[] = ['none', 'scanline', 'decode', 'beam'];
+const IDLE_MODES: readonly IdleMode[] = ['off', 'prompt', 'matrix', 'waves'];
 const CAPTION_STYLES: readonly CaptionStyle[] = ['off', 'text', 'swatches', 'bar'];
 
 const PCT_SLIDERS = [
@@ -34,6 +42,8 @@ export function bindAsciiControls(
     captionStyle: requireEl<HTMLElement>('#ctl-captionStyle-val'),
     ambientWash: requireEl<HTMLElement>('#ctl-ambientWash-val'),
     rampStyle: requireEl<HTMLElement>('#ctl-rampStyle-val'),
+    transitionStyle: requireEl<HTMLElement>('#ctl-transitionStyle-val'),
+    idleMode: requireEl<HTMLElement>('#ctl-idleMode-val'),
     cellSize: requireEl<HTMLElement>('#ctl-cellSize-val'),
     saturation: requireEl<HTMLElement>('#ctl-saturation-val'),
     bloom: requireEl<HTMLElement>('#ctl-bloom-val'),
@@ -45,6 +55,8 @@ export function bindAsciiControls(
     readouts.captionStyle.textContent = current.captionStyle;
     readouts.ambientWash.textContent = current.ambientWash.toFixed(2);
     readouts.rampStyle.textContent = current.rampStyle;
+    readouts.transitionStyle.textContent = current.transitionStyle;
+    readouts.idleMode.textContent = current.idleMode;
     readouts.cellSize.textContent = String(current.cellSize);
     readouts.saturation.textContent = current.saturation.toFixed(2);
     readouts.bloom.textContent = current.bloom.toFixed(2);
@@ -74,6 +86,19 @@ export function bindAsciiControls(
       const ramp = props.rampStyle?.value;
       if (typeof ramp === 'string' && (RAMP_STYLES as readonly string[]).includes(ramp)) {
         patch.rampStyle = ramp as AsciiRampStyle;
+      }
+
+      const transition = props.transitionStyle?.value;
+      if (
+        typeof transition === 'string' &&
+        (TRANSITION_STYLES as readonly string[]).includes(transition)
+      ) {
+        patch.transitionStyle = transition as TransitionStyle;
+      }
+
+      const idle = props.idleMode?.value;
+      if (typeof idle === 'string' && (IDLE_MODES as readonly string[]).includes(idle)) {
+        patch.idleMode = idle as IdleMode;
       }
 
       const caption = props.captionStyle?.value;

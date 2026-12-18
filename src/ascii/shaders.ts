@@ -1,4 +1,4 @@
-// GLSL ES 3.00 shaders (Pass 1: full-screen CRT ambient phosphor wash + centered ASCII).
+// GLSL ES 3.00 shaders (Pass 1: full-screen CRT wash, idle animations, centered ASCII + transitions).
 
 export const VERTEX_SHADER = `#version 300 es
 // Full-screen triangle from gl_VertexID, so no vertex buffer is needed.
@@ -12,25 +12,45 @@ export const FRAGMENT_SHADER = `#version 300 es
 precision highp float;
 precision highp int;
 
-uniform sampler2D u_image;      // cover, mipmapped, row 0 = top of the image
-uniform sampler2D u_atlas;      // glyph strip, alpha = ink, row 0 = top of the glyph
+uniform sampler2D u_image;      // active cover, mipmapped, row 0 = top
+uniform sampler2D u_prevImage;  // outgoing cover for transitions
+uniform sampler2D u_atlas;      // glyph strip, alpha = ink, row 0 = top
 uniform vec2 u_resolution;      // full viewport size in physical pixels
-uniform ivec2 u_coverOrigin;    // bottom-left physical pixel of centered ASCII rect
-uniform ivec2 u_coverSize;      // width, height of centered ASCII rect in physical pixels
+
+uniform ivec2 u_coverOrigin;    // bottom-left physical pixel of active ASCII rect
+uniform ivec2 u_coverSize;      // width, height of active ASCII rect
 uniform int u_hasImage;
 uniform float u_coverAlpha;     // 1.0 playing, 0.45 paused
-
-uniform ivec2 u_cell;           // cell size in physical pixels
 uniform vec2 u_grid;            // cols, rows
 uniform vec2 u_imageSize;
-uniform int u_glyphCount;
-uniform float u_expLow;         // per-cover brightness range (see computeExposure)
+uniform float u_expLow;
 uniform float u_expHigh;
-uniform float u_contrast;       // fixed tuning values from TUNING in config.ts
+
+uniform ivec2 u_prevOrigin;
+uniform ivec2 u_prevSize;
+uniform int u_hasPrev;
+uniform float u_prevAlpha;
+uniform vec2 u_prevGrid;
+uniform vec2 u_prevImageSize;
+uniform float u_prevExpLow;
+uniform float u_prevExpHigh;
+
+uniform ivec2 u_cell;           // cell size in physical pixels
+uniform int u_glyphCount;
+uniform float u_contrast;
 uniform float u_blackFloor;
 uniform float u_sharpen;
 uniform float u_chromaWeight;
 uniform float u_saturation;
+
+uniform int u_transMode;        // 0=none, 1=scanline, 2=decode, 3=beam
+uniform float u_transProgress;  // 0..1
+uniform int u_transKind;        // 0=switch, 1=enter, 2=exit
+uniform float u_transSeed;
+
+uniform int u_idleMode;         // 0=off, 1=prompt, 2=matrix, 3=waves
+uniform float u_idleTime;
+uniform float u_idleAlpha;
 
 uniform vec3 u_washA;           // 3 ColorThief ambient phosphor hues
 uniform vec3 u_washB;
@@ -41,8 +61,8 @@ uniform vec3 u_bg;
 out vec4 outColor;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
-const float LIFT = 0.6;             // how far bright glyphs are pushed toward full brightness
-const float DITHER_STRENGTH = 0.65; // in glyph steps
+const float LIFT = 0.6;
+const float DITHER_STRENGTH = 0.65;
 const float BAYER[16] = float[16](
    0.0,  8.0,  2.0, 10.0,
   12.0,  4.0, 14.0,  6.0,
@@ -56,9 +76,9 @@ float hash12(vec2 p) {
   return fract((p3.x + p3.y) * p3.z);
 }
 
-vec3 sampleCell(vec2 cellTop, float lod) {
-  vec2 uv = clamp((cellTop + 0.5) / u_grid, vec2(0.0), vec2(1.0));
-  return textureLod(u_image, uv, lod).rgb;
+vec3 sampleCell(sampler2D tex, vec2 cellTop, vec2 grid, float lod) {
+  vec2 uv = clamp((cellTop + 0.5) / grid, vec2(0.0), vec2(1.0));
+  return textureLod(tex, uv, lod).rgb;
 }
 
 // Must match chromaBrightness() in src/ascii/math.ts.
@@ -67,12 +87,18 @@ float brightness(vec3 c) {
   return mix(luma, max(max(c.r, c.g), c.b), u_chromaWeight);
 }
 
+vec3 applySat(vec3 c) {
+  return clamp(mix(vec3(dot(c, LUMA)), c, u_saturation), 0.0, 1.0);
+}
+
 vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
   if (u_washStrength <= 0.001) return u_bg;
 
   vec2 centerUv = u_hasImage == 1
     ? (vec2(u_coverOrigin) + 0.5 * vec2(u_coverSize)) / u_resolution
-    : vec2(0.5);
+    : (u_hasPrev == 1
+        ? (vec2(u_prevOrigin) + 0.5 * vec2(u_prevSize)) / u_resolution
+        : vec2(0.5));
   float aspect = u_resolution.x / max(1.0, u_resolution.y);
   vec2 p = (uv - centerUv) * vec2(aspect, 1.0);
 
@@ -85,43 +111,131 @@ vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
   vec3 washRgb = (u_washA * gA * 0.56 + u_washB * gB * 0.52 + u_washC * gC * 0.40) * u_washStrength;
   washRgb = mix(vec3(dot(washRgb, LUMA)), washRgb, min(u_saturation, 1.35));
 
-  // Subtle 1-LSB dither eliminates 8-bit banding across wide dark gradients.
   float lsbDither = (hash12(fragPx) - 0.5) / 255.0;
   return clamp(u_bg + washRgb * 0.26 + lsbDither, 0.0, 1.0);
 }
 
-void main() {
-  ivec2 px = ivec2(gl_FragCoord.xy);
-  vec2 uv = gl_FragCoord.xy / u_resolution;
-  vec3 wash = computeGlobalWash(uv, gl_FragCoord.xy);
+vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
+  if (u_idleMode <= 1 || u_idleAlpha <= 0.001) return baseBg;
 
-  if (
-    u_hasImage == 0 ||
-    px.x < u_coverOrigin.x || px.x >= u_coverOrigin.x + u_coverSize.x ||
-    px.y < u_coverOrigin.y || px.y >= u_coverOrigin.y + u_coverSize.y
-  ) {
-    outColor = vec4(wash, 1.0);
-    return;
+  ivec2 cell = px / u_cell;
+  ivec2 inCell = px - cell * u_cell;
+
+  if (u_idleMode == 2) {
+    // Matrix Rain: two falling phosphor green glyph streams per column using active atlas.
+    float totalRows = max(1.0, u_resolution.y / float(u_cell.y));
+    float row = totalRows - 1.0 - float(cell.y);
+    float span = totalRows + 28.0;
+
+    float bestIntensity = 0.0;
+    float bestHead = 0.0;
+    float bestHash = 0.0;
+
+    for (int s = 0; s < 2; s++) {
+      float fs = float(s);
+      float colSeed = hash12(vec2(float(cell.x), 7.31 + fs * 19.7));
+      float speed = (4.2 + colSeed * 6.8) * (s == 0 ? 1.0 : 0.72);
+      float offset = hash12(vec2(float(cell.x) + fs * 31.0, 2.17)) * span;
+      float head = mod(u_idleTime * speed + offset, span) - 4.0;
+      float len = 10.0 + hash12(vec2(float(cell.x), 3.1 + fs * 11.3)) * 16.0;
+      float dist = head - row;
+
+      if (dist >= 0.0 && dist < len) {
+        float tail = pow(1.0 - dist / len, 1.85);
+        float isHead = step(dist, 1.15);
+        float streamWeight = s == 0 ? 0.68 : 0.36;
+        float strength = tail * streamWeight + isHead * 0.34;
+        if (strength > bestIntensity) {
+          bestIntensity = strength;
+          bestHead = isHead;
+          float phase = floor(u_idleTime * (1.6 + colSeed * 2.2) + hash12(vec2(float(cell.x), row)) * 11.0);
+          bestHash = hash12(vec2(float(cell.x) + phase * 0.37, row + fs * 5.0));
+        }
+      }
+    }
+
+    if (bestIntensity <= 0.001) return baseBg;
+
+    int gIdx = clamp(
+      1 + int(floor(bestHash * float(max(1, u_glyphCount - 1)))),
+      0,
+      max(0, u_glyphCount - 1)
+    );
+    float cov = texelFetch(
+      u_atlas,
+      ivec2(gIdx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
+      0
+    ).a;
+
+    vec3 tailGreen = vec3(0.09, 0.84, 0.36);
+    vec3 headWhiteGreen = vec3(0.82, 1.0, 0.88);
+    vec3 ink = applySat(mix(tailGreen, headWhiteGreen, bestHead));
+    return mix(baseBg, ink, clamp(cov * bestIntensity * u_idleAlpha, 0.0, 1.0));
   }
 
-  ivec2 localPx = px - u_coverOrigin;
-  ivec2 cell = localPx / u_cell;            // cell index, bottom-up
-  ivec2 inCell = localPx - cell * u_cell;   // pixel inside the cell, bottom-up
-  vec2 cellTop = vec2(float(cell.x), u_grid.y - 1.0 - float(cell.y));
+  // u_idleMode == 3: ASCII Waves — slow drifting cool phosphor white-blue contour waves.
+  vec2 gp = (vec2(cell) * vec2(u_cell)) / u_resolution;
+  float aspect = u_resolution.x / max(1.0, u_resolution.y);
+  vec2 ap = (gp - 0.5) * vec2(aspect, 1.0);
 
-  // Average the cover over one cell using the mip chain, then sharpen with the 4 neighbors.
-  float lod = max(0.0, log2(max(u_imageSize.x / u_grid.x, u_imageSize.y / u_grid.y)) - 0.5);
-  vec3 c = sampleCell(cellTop, lod);
+  float w1 = sin(ap.x * 5.0 + u_idleTime * 0.42 + cos(ap.y * 3.2 - u_idleTime * 0.25));
+  float w2 = cos(ap.y * 6.0 - u_idleTime * 0.34 + sin(ap.x * 3.9 + u_idleTime * 0.20));
+  float w3 = sin((ap.x + ap.y) * 3.6 + u_idleTime * 0.29);
+  float field = clamp((w1 + w2 * 0.85 + w3 * 0.65) * 0.22 + 0.42, 0.0, 1.0);
+  float rad = 1.0 - smoothstep(0.22, 1.08, length(ap)) * 0.48;
+  float amp = smoothstep(0.16, 0.88, field) * rad;
+
+  if (amp <= 0.01) return baseBg;
+
+  float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
+  float steps = float(max(1, u_glyphCount - 1));
+  int idx = clamp(int(floor(amp * steps + 0.5 + (bayer - 0.5) * 0.5)), 0, max(0, u_glyphCount - 1));
+  float cov = texelFetch(
+    u_atlas,
+    ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
+    0
+  ).a;
+
+  vec3 waveInk = applySat(mix(vec3(0.16, 0.36, 0.74), vec3(0.76, 0.90, 1.0), amp));
+  return mix(baseBg, waveInk, clamp(cov * (0.24 + 0.42 * amp) * u_idleAlpha, 0.0, 1.0));
+}
+
+vec4 evalCover(
+  ivec2 px,
+  sampler2D tex,
+  ivec2 origin,
+  ivec2 size,
+  vec2 grid,
+  vec2 imgSize,
+  float expLow,
+  float expHigh,
+  float alphaScale,
+  float scrambleMix,
+  float scrambleTick
+) {
+  if (
+    px.x < origin.x || px.x >= origin.x + size.x ||
+    px.y < origin.y || px.y >= origin.y + size.y
+  ) {
+    return vec4(0.0);
+  }
+
+  ivec2 localPx = px - origin;
+  ivec2 cell = localPx / u_cell;
+  ivec2 inCell = localPx - cell * u_cell;
+  vec2 cellTop = vec2(float(cell.x), grid.y - 1.0 - float(cell.y));
+
+  float lod = max(0.0, log2(max(imgSize.x / grid.x, imgSize.y / grid.y)) - 0.5);
+  vec3 c = sampleCell(tex, cellTop, grid, lod);
   vec3 blur = 0.25 * (
-    sampleCell(cellTop + vec2( 1.0, 0.0), lod) +
-    sampleCell(cellTop + vec2(-1.0, 0.0), lod) +
-    sampleCell(cellTop + vec2( 0.0, 1.0), lod) +
-    sampleCell(cellTop + vec2( 0.0,-1.0), lod)
+    sampleCell(tex, cellTop + vec2( 1.0, 0.0), grid, lod) +
+    sampleCell(tex, cellTop + vec2(-1.0, 0.0), grid, lod) +
+    sampleCell(tex, cellTop + vec2( 0.0, 1.0), grid, lod) +
+    sampleCell(tex, cellTop + vec2( 0.0,-1.0), grid, lod)
   );
   c = clamp(c + (c - blur) * u_sharpen, 0.0, 1.0);
 
-  // Stretch this cover's own brightness range to 0..1, then black floor and an S-curve.
-  float l = clamp((brightness(c) - u_expLow) / max(0.05, u_expHigh - u_expLow), 0.0, 1.0);
+  float l = clamp((brightness(c) - expLow) / max(0.05, expHigh - expLow), 0.0, 1.0);
   l = clamp((l - u_blackFloor) / (1.0 - u_blackFloor), 0.0, 1.0);
   if (l > 0.0) {
     float a = pow(l, u_contrast);
@@ -129,21 +243,237 @@ void main() {
     l = a / (a + b);
   }
 
-  // Ordered dithering at cell level removes the banding between glyph steps.
   float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
-  float steps = float(u_glyphCount - 1);
+  float steps = float(max(1, u_glyphCount - 1));
   int idx = clamp(int(floor(l * steps + 0.5 + (bayer - 0.5) * DITHER_STRENGTH)), 0, u_glyphCount - 1);
 
-  float coverage = texelFetch(u_atlas, ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y), 0).a;
+  float flashTint = 0.0;
+  if (scrambleMix > 0.01 && u_glyphCount > 1) {
+    float cellNoise = hash12(vec2(cell) + scrambleTick * 0.73 + u_transSeed);
+    if (cellNoise < scrambleMix && (l > 0.02 || scrambleMix > 0.45)) {
+      float randGlyph = hash12(vec2(cell) * 1.7 + scrambleTick * 1.31 + u_transSeed);
+      idx = clamp(1 + int(floor(randGlyph * steps)), 0, u_glyphCount - 1);
+      flashTint = scrambleMix;
+    }
+  }
 
-  // Ink color: same exposure gain as the brightness, then saturation, then a lift that
-  // grows with brightness so shadows stay moody and highlights pop against the phosphor screen.
-  vec3 ink = clamp(c / max(u_expHigh, 0.25), 0.0, 1.0);
-  ink = clamp(mix(vec3(dot(ink, LUMA)), ink, u_saturation), 0.0, 1.0);
+  float coverage = texelFetch(
+    u_atlas,
+    ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
+    0
+  ).a;
+
+  vec3 ink = clamp(c / max(expHigh, 0.25), 0.0, 1.0);
+  ink = applySat(ink);
   float m = max(max(ink.r, ink.g), ink.b);
   vec3 hue = m > 0.001 ? ink / m : vec3(1.0);
   ink = hue * mix(m, 1.0, LIFT * smoothstep(0.0, 0.85, l));
+  if (flashTint > 0.001) {
+    ink = mix(ink, applySat(vec3(0.75, 0.94, 1.0)), flashTint * 0.55);
+  }
 
-  outColor = vec4(mix(wash, ink, coverage * u_coverAlpha), 1.0);
+  return vec4(ink, coverage * alphaScale);
+}
+
+vec4 evalBeamSample(
+  ivec2 px,
+  sampler2D tex,
+  ivec2 origin,
+  ivec2 size,
+  vec2 grid,
+  vec2 imgSize,
+  float expLow,
+  float expHigh,
+  float alphaScale,
+  float scaleX,
+  float scaleY
+) {
+  vec2 center = vec2(origin) + 0.5 * vec2(size);
+  vec2 rel = vec2(px) - center;
+  vec2 warped = center + vec2(rel.x / max(0.015, scaleX), rel.y / max(0.008, scaleY));
+  return evalCover(
+    ivec2(round(warped)),
+    tex,
+    origin,
+    size,
+    grid,
+    imgSize,
+    expLow,
+    expHigh,
+    alphaScale,
+    0.0,
+    0.0
+  );
+}
+
+vec3 beamLineGlow(ivec2 px, ivec2 origin, ivec2 size, float collapse, float intensity) {
+  vec2 center = vec2(origin) + 0.5 * vec2(size);
+  vec2 rel = vec2(px) - center;
+  float halfW = max(6.0, float(size.x) * 0.5 * (1.0 - 0.88 * pow(collapse, 2.2)));
+  float halfH = max(1.5, mix(float(size.y) * 0.08, 2.0, collapse));
+  float gx = smoothstep(halfW + 10.0, halfW * 0.4, abs(rel.x));
+  float gy = exp(-abs(rel.y) / halfH);
+  return applySat(vec3(0.78, 0.93, 1.0)) * gx * gy * intensity;
+}
+
+void main() {
+  ivec2 px = ivec2(gl_FragCoord.xy);
+  vec2 uv = gl_FragCoord.xy / u_resolution;
+  vec3 wash = computeGlobalWash(uv, gl_FragCoord.xy);
+  vec3 backdrop = evalIdle(px, uv, wash);
+
+  bool inTransition = u_transMode > 0 && u_transProgress < 0.9999;
+
+  if (!inTransition) {
+    if (u_hasImage == 0) {
+      outColor = vec4(backdrop, 1.0);
+      return;
+    }
+    vec4 cov = evalCover(
+      px, u_image, u_coverOrigin, u_coverSize, u_grid, u_imageSize,
+      u_expLow, u_expHigh, u_coverAlpha, 0.0, 0.0
+    );
+    outColor = vec4(mix(backdrop, cov.rgb, cov.a), 1.0);
+    return;
+  }
+
+  // Union bounding box across prev and curr for scanline & decode geometry.
+  int minX = u_hasImage == 1 && u_hasPrev == 1
+    ? min(u_coverOrigin.x, u_prevOrigin.x)
+    : (u_hasImage == 1 ? u_coverOrigin.x : u_prevOrigin.x);
+  int maxX = u_hasImage == 1 && u_hasPrev == 1
+    ? max(u_coverOrigin.x + u_coverSize.x, u_prevOrigin.x + u_prevSize.x)
+    : (u_hasImage == 1 ? u_coverOrigin.x + u_coverSize.x : u_prevOrigin.x + u_prevSize.x);
+  int minY = u_hasImage == 1 && u_hasPrev == 1
+    ? min(u_coverOrigin.y, u_prevOrigin.y)
+    : (u_hasImage == 1 ? u_coverOrigin.y : u_prevOrigin.y);
+  int maxY = u_hasImage == 1 && u_hasPrev == 1
+    ? max(u_coverOrigin.y + u_coverSize.y, u_prevOrigin.y + u_prevSize.y)
+    : (u_hasImage == 1 ? u_coverOrigin.y + u_coverSize.y : u_prevOrigin.y + u_prevSize.y);
+
+  // 1. Scanline Print: top-to-bottom CRT sweep with leading glyph scramble & write beam.
+  if (u_transMode == 1) {
+    float scanY = mix(float(maxY), float(minY), u_transProgress);
+    float dist = abs(gl_FragCoord.y - scanY);
+    float band = smoothstep(float(u_cell.y) * 2.6, 0.0, dist);
+    float tick = floor(u_transProgress * 22.0);
+    bool inCols = px.x >= minX && px.x < maxX;
+
+    bool written = gl_FragCoord.y >= scanY;
+    vec3 col = backdrop;
+    if (written) {
+      if (u_hasImage == 1) {
+        vec4 dst = evalCover(
+          px, u_image, u_coverOrigin, u_coverSize, u_grid, u_imageSize,
+          u_expLow, u_expHigh, u_coverAlpha, inCols ? band * 0.85 : 0.0, tick
+        );
+        col = mix(backdrop, dst.rgb, dst.a);
+      }
+    } else if (u_hasPrev == 1) {
+      vec4 src = evalCover(
+        px, u_prevImage, u_prevOrigin, u_prevSize, u_prevGrid, u_prevImageSize,
+        u_prevExpLow, u_prevExpHigh, u_prevAlpha, inCols ? band * 0.85 : 0.0, tick
+      );
+      col = mix(backdrop, src.rgb, src.a);
+    }
+
+    if (px.x >= minX - u_cell.x * 2 && px.x < maxX + u_cell.x * 2) {
+      float edgeEnv = sin(u_transProgress * 3.14159);
+      col += applySat(vec3(0.70, 0.92, 1.0)) * band * 0.36 * edgeEnv;
+    }
+    outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    return;
+  }
+
+  // 2. Glyph Decode: per-cell random scramble locking cleanly into destination.
+  if (u_transMode == 2) {
+    vec2 gCell = floor(gl_FragCoord.xy / vec2(u_cell));
+    float normY = clamp((float(maxY) - gl_FragCoord.y) / max(1.0, float(maxY - minY)), 0.0, 1.0);
+    float delay = hash12(gCell + u_transSeed) * 0.56 + normY * 0.18;
+    float localP = clamp((u_transProgress - delay) / 0.26, 0.0, 1.0);
+    float scramble = sin(localP * 3.14159);
+    float tick = floor(u_transProgress * 22.0);
+
+    vec4 src = u_hasPrev == 1
+      ? evalCover(
+          px, u_prevImage, u_prevOrigin, u_prevSize, u_prevGrid, u_prevImageSize,
+          u_prevExpLow, u_prevExpHigh, u_prevAlpha, scramble * 0.95, tick
+        )
+      : vec4(0.0);
+
+    vec4 dst = u_hasImage == 1
+      ? evalCover(
+          px, u_image, u_coverOrigin, u_coverSize, u_grid, u_imageSize,
+          u_expLow, u_expHigh, u_coverAlpha, scramble * 0.95, tick
+        )
+      : vec4(0.0);
+
+    float k = smoothstep(0.2, 0.8, localP);
+    vec3 srcCol = mix(backdrop, src.rgb, src.a);
+    vec3 dstCol = mix(backdrop, dst.rgb, dst.a);
+    vec3 col = mix(srcCol, dstCol, k);
+    float activeInk = max(src.a, dst.a);
+    col += applySat(vec3(0.72, 0.92, 1.0)) * scramble * activeInk * 0.20;
+    outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+    return;
+  }
+
+  // 3. CRT Power Beam: horizontal phosphor collapse and expand.
+  vec3 col = backdrop;
+  if (u_transKind == 0) {
+    // Switch: prev collapses to line (0..0.46), brief spark (0.46..0.54), curr expands (0.54..1)
+    if (u_transProgress < 0.46 && u_hasPrev == 1) {
+      float t = clamp(u_transProgress / 0.46, 0.0, 1.0);
+      float sy = max(0.015, 1.0 - t * t);
+      float sx = 1.0 + 0.14 * sin(t * 3.14159) - 0.82 * pow(t, 3.0);
+      vec4 s = evalBeamSample(
+        px, u_prevImage, u_prevOrigin, u_prevSize, u_prevGrid, u_prevImageSize,
+        u_prevExpLow, u_prevExpHigh, u_prevAlpha, sx, sy
+      );
+      col = mix(backdrop, s.rgb, s.a * (1.0 - 0.35 * t));
+      col += beamLineGlow(px, u_prevOrigin, u_prevSize, t, 0.65 * smoothstep(0.15, 0.95, t));
+    } else if (u_transProgress > 0.54 && u_hasImage == 1) {
+      float t = clamp((u_transProgress - 0.54) / 0.46, 0.0, 1.0);
+      float open = smoothstep(0.0, 1.0, t);
+      float sy = max(0.015, open * open);
+      float sx = 0.22 + 0.78 * smoothstep(0.0, 0.55, t);
+      vec4 d = evalBeamSample(
+        px, u_image, u_coverOrigin, u_coverSize, u_grid, u_imageSize,
+        u_expLow, u_expHigh, u_coverAlpha, sx, sy
+      );
+      col = mix(backdrop, d.rgb, d.a * smoothstep(0.0, 0.3, t));
+      col += beamLineGlow(px, u_coverOrigin, u_coverSize, 1.0 - open, 0.65 * (1.0 - open));
+    } else {
+      ivec2 midOrigin = u_hasImage == 1 ? u_coverOrigin : u_prevOrigin;
+      ivec2 midSize = u_hasImage == 1 ? u_coverSize : u_prevSize;
+      col += beamLineGlow(px, midOrigin, midSize, 0.98, 0.85);
+    }
+  } else if (u_transKind == 1 && u_hasImage == 1) {
+    // Enter: open from horizontal CRT beam into new cover
+    float t = clamp(u_transProgress, 0.0, 1.0);
+    float open = smoothstep(0.0, 1.0, t);
+    float sy = max(0.015, open * open);
+    float sx = 0.22 + 0.78 * smoothstep(0.0, 0.5, t);
+    vec4 d = evalBeamSample(
+      px, u_image, u_coverOrigin, u_coverSize, u_grid, u_imageSize,
+      u_expLow, u_expHigh, u_coverAlpha, sx, sy
+    );
+    col = mix(backdrop, d.rgb, d.a * smoothstep(0.0, 0.28, t));
+    col += beamLineGlow(px, u_coverOrigin, u_coverSize, 1.0 - open, 0.70 * (1.0 - open));
+  } else if (u_transKind == 2 && u_hasPrev == 1) {
+    // Exit: collapse outgoing cover into CRT beam and fade into idle
+    float t = clamp(u_transProgress, 0.0, 1.0);
+    float sy = max(0.012, 1.0 - t * t);
+    float sx = 1.0 + 0.12 * sin(t * 3.14159) - 0.88 * pow(t, 2.6);
+    float fade = 1.0 - smoothstep(0.72, 1.0, t);
+    vec4 s = evalBeamSample(
+      px, u_prevImage, u_prevOrigin, u_prevSize, u_prevGrid, u_prevImageSize,
+      u_prevExpLow, u_prevExpHigh, u_prevAlpha, sx, sy
+    );
+    col = mix(backdrop, s.rgb, s.a * fade);
+    col += beamLineGlow(px, u_prevOrigin, u_prevSize, t, 0.75 * smoothstep(0.1, 0.7, t) * fade);
+  }
+
+  outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
 }
 `;

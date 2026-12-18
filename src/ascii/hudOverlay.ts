@@ -1,5 +1,5 @@
-import { CaptionStyle, FONT_STACK } from './config';
-import { formatTextProgressBar } from './math';
+import { CaptionStyle, FONT_STACK, IdleMode } from './config';
+import { formatTextProgressBar, sliceTypewriter } from './math';
 import type { CoverRect, Rgb01 } from './math';
 
 const BAR_SLOTS = 12;
@@ -15,6 +15,17 @@ export interface HudState {
   progressRatio: number;
   swatches: Rgb01[];
   accent: Rgb01;
+}
+
+export interface HudPaintOptions {
+  captionStyle: CaptionStyle;
+  saturation: number;
+  captionReveal: number;
+  idleMode: IdleMode;
+  idleAlpha: number;
+  promptCursorOn: boolean;
+  clock24: string;
+  rightReservePx: number;
 }
 
 function applySaturation([r, g, b]: Rgb01, saturation: number): Rgb01 {
@@ -64,8 +75,7 @@ export interface HudOverlay {
     dpr: number,
     rect: CoverRect | null,
     hud: HudState,
-    captionStyle: CaptionStyle,
-    saturation: number
+    opts: HudPaintOptions
   ): boolean;
 }
 
@@ -77,14 +87,91 @@ export function createHudOverlay(): HudOverlay {
 
   let lastKey = '';
 
+  function paintIdlePrompt(
+    width: number,
+    height: number,
+    dpr: number,
+    opts: HudPaintOptions
+  ): void {
+    const alpha = Math.min(1, Math.max(0, opts.idleAlpha));
+    if (alpha <= 0.01) return;
+
+    const fontPx = Math.round(13 * dpr);
+    ctx.font = `${fontPx}px ${FONT_STACK}`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+
+    const userHost = 'admin@localhost';
+    const tilde = ' ~';
+    const clockSep = ' · ';
+    const clockStr = opts.clock24;
+    const promptGlyph = '❯ ';
+
+    const charW = ctx.measureText('M').width;
+    const prefixW = Math.round(charW * 2.6);
+    const fullLine1W = prefixW + ctx.measureText(`${userHost}${tilde}${clockSep}${clockStr}`).width;
+    const usableW = Math.max(fullLine1W + 20 * dpr, width - opts.rightReservePx);
+    const startX = Math.round((usableW - fullLine1W) / 2);
+    const lineH = Math.round(fontPx * 1.7);
+    const y1 = Math.round(height / 2 - lineH * 0.5);
+    const y2 = y1 + lineH;
+
+    const phosphorCool = applySaturation([0.62, 0.84, 1.0], opts.saturation);
+    const treeColor = toCssRgb(applySaturation([0.46, 0.62, 0.84], opts.saturation), 0.78 * alpha);
+    const hostColor = `rgba(226, 234, 248, ${0.88 * alpha})`;
+    const mutedColor = `rgba(176, 190, 214, ${0.56 * alpha})`;
+    const accentColor = toCssRgb(phosphorCool, 0.94 * alpha);
+
+    // Crisp vector box-drawing bracket (╭─ / ╰─) immune to fallback font width quirks
+    const stemX = Math.round(startX + charW * 0.45) + 0.5;
+    const dashEndX = Math.round(startX + charW * 1.75);
+    const radius = Math.max(3, Math.round(charW * 0.55));
+    ctx.save();
+    ctx.strokeStyle = treeColor;
+    ctx.lineWidth = Math.max(1.2, 1.35 * dpr);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(dashEndX, y1);
+    ctx.arcTo(stemX, y1, stemX, y2, radius);
+    ctx.arcTo(stemX, y2, dashEndX, y2, radius);
+    ctx.lineTo(dashEndX, y2);
+    ctx.stroke();
+    ctx.restore();
+
+    // Line 1: ╭─ admin@localhost ~ · HH:MM:SS
+    let x = startX + prefixW;
+    ctx.fillStyle = hostColor;
+    ctx.fillText(userHost, x, y1);
+    x += ctx.measureText(userHost).width;
+
+    ctx.fillStyle = accentColor;
+    ctx.fillText(tilde, x, y1);
+    x += ctx.measureText(tilde).width;
+
+    ctx.fillStyle = mutedColor;
+    ctx.fillText(`${clockSep}${clockStr}`, x, y1);
+
+    // Line 2: ╰─ ❯ █
+    let x2 = startX + prefixW;
+    ctx.fillStyle = accentColor;
+    ctx.fillText(promptGlyph, x2, y2);
+    x2 += ctx.measureText(promptGlyph).width;
+
+    if (opts.promptCursorOn) {
+      const curW = Math.max(5, Math.round(charW));
+      const curH = Math.max(9, Math.round(fontPx * 1.05));
+      ctx.fillStyle = accentColor;
+      ctx.fillRect(Math.round(x2), Math.round(y2 - curH / 2), curW, curH);
+    }
+  }
+
   function paint(
     width: number,
     height: number,
     dpr: number,
     rect: CoverRect | null,
     hud: HudState,
-    captionStyle: CaptionStyle,
-    saturation: number
+    opts: HudPaintOptions
   ): boolean {
     if (canvas.width !== width || canvas.height !== height) {
       canvas.width = width;
@@ -92,9 +179,12 @@ export function createHudOverlay(): HudOverlay {
       lastKey = '';
     }
 
-    const active = hud.hasImage && captionStyle !== 'off' && rect !== null;
+    const showTrackHud = hud.hasImage && opts.captionStyle !== 'off' && rect !== null;
+    const showPromptIdle =
+      !hud.hasImage && opts.idleMode === 'prompt' && opts.idleAlpha > 0.01;
+
     const swatchKey =
-      captionStyle === 'swatches'
+      showTrackHud && opts.captionStyle === 'swatches'
         ? hud.swatches
             .slice(0, 5)
             .map((c) => c.map((v) => Math.round(v * 255)).join(','))
@@ -102,29 +192,58 @@ export function createHudOverlay(): HudOverlay {
         : '';
 
     const textBar =
-      captionStyle === 'bar' ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS) : null;
-    const nextKey = active
-      ? [
-          width,
-          height,
-          dpr,
-          `${rect.x},${rect.y},${rect.width},${rect.height}`,
-          hud.playing ? '1' : '0',
-          hud.paused ? '1' : '0',
-          hud.title,
-          hud.artist,
-          textBar ? `${textBar.filled.length}|${hud.clockText}` : `${hud.progressPct}|${hud.clockText}`,
-          captionStyle,
-          saturation.toFixed(2),
-          swatchKey,
-        ].join('|')
-      : `${width}|${height}|empty`;
+      showTrackHud && opts.captionStyle === 'bar'
+        ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS)
+        : null;
+    const typed = showTrackHud
+      ? sliceTypewriter(hud.title, hud.artist, opts.captionReveal)
+      : null;
+
+    let nextKey: string;
+    if (showTrackHud && rect && typed) {
+      nextKey = [
+        'hud',
+        width,
+        height,
+        dpr,
+        `${rect.x},${rect.y},${rect.width},${rect.height}`,
+        hud.playing ? '1' : '0',
+        hud.paused ? '1' : '0',
+        typed.titleShown,
+        typed.artistShown,
+        typed.showCursor ? '1' : '0',
+        textBar ? `${textBar.filled.length}|${hud.clockText}` : `${hud.progressPct}|${hud.clockText}`,
+        opts.captionStyle,
+        opts.saturation.toFixed(2),
+        swatchKey,
+      ].join('|');
+    } else if (showPromptIdle) {
+      nextKey = [
+        'prompt',
+        width,
+        height,
+        dpr,
+        opts.rightReservePx,
+        opts.clock24,
+        opts.promptCursorOn ? '1' : '0',
+        opts.saturation.toFixed(2),
+        opts.idleAlpha.toFixed(2),
+      ].join('|');
+    } else {
+      nextKey = `${width}|${height}|empty`;
+    }
 
     if (nextKey === lastKey) return false;
     lastKey = nextKey;
 
     ctx.clearRect(0, 0, width, height);
-    if (!active || !rect) return true;
+
+    if (showPromptIdle) {
+      paintIdlePrompt(width, height, dpr, opts);
+      return true;
+    }
+
+    if (!showTrackHud || !rect || !typed) return true;
 
     const dimAlpha = hud.paused ? 0.52 : 1;
     const fontPx = Math.round(11 * dpr);
@@ -134,12 +253,11 @@ export function createHudOverlay(): HudOverlay {
     const y = rect.y + rect.height + Math.round(16 * dpr);
     const leftX = rect.x;
     const rightX = rect.x + rect.width;
-    const accent = applySaturation(hud.accent, saturation);
+    const accent = applySaturation(hud.accent, opts.saturation);
 
     let rightReserve = 0;
 
     if (textBar) {
-      // Right side: [######      ] mm:ss / mm:ss
       const bracketOpen = '[';
       const bracketClose = ']';
       const clockSuffix = ` ${hud.clockText}`;
@@ -172,7 +290,6 @@ export function createHudOverlay(): HudOverlay {
 
       rightReserve = totalW + Math.round(14 * dpr);
     } else {
-      // Right side: t XX.XX% · mm:ss / mm:ss
       const timeStr = `${hud.progressPct} · ${hud.clockText}`;
       const timeW = ctx.measureText(timeStr).width;
       ctx.fillStyle = `rgba(182, 190, 210, ${0.68 * dimAlpha})`;
@@ -180,7 +297,7 @@ export function createHudOverlay(): HudOverlay {
       ctx.fillText(timeStr, rightX, y);
       rightReserve = timeW + Math.round(14 * dpr);
 
-      if (captionStyle === 'swatches' && hud.swatches.length > 0) {
+      if (opts.captionStyle === 'swatches' && hud.swatches.length > 0) {
         const count = Math.min(5, hud.swatches.length);
         const swW = Math.round(10 * dpr);
         const swH = Math.round(6 * dpr);
@@ -189,7 +306,7 @@ export function createHudOverlay(): HudOverlay {
         const startX = rightX - timeW - Math.round(12 * dpr) - totalSwW;
         if (startX > leftX + 80 * dpr) {
           for (let i = 0; i < count; i++) {
-            const c = applySaturation(hud.swatches[i], saturation);
+            const c = applySaturation(hud.swatches[i], opts.saturation);
             ctx.fillStyle = toCssRgb(c, 0.9 * dimAlpha);
             ctx.fillRect(startX + i * (swW + swGap), y - swH / 2, swW, swH);
           }
@@ -198,7 +315,7 @@ export function createHudOverlay(): HudOverlay {
       }
     }
 
-    // Left side: status dot + title · artist
+    // Left side: status dot + typewriter title · artist (+ cursor while typing)
     const dotR = 2.6 * dpr;
     const dotX = leftX + dotR;
     ctx.fillStyle = toCssRgb(accent, (hud.paused ? 0.4 : 0.95) * dimAlpha);
@@ -207,22 +324,30 @@ export function createHudOverlay(): HudOverlay {
     ctx.fill();
 
     const textX = leftX + dotR * 2 + Math.round(8 * dpr);
-    const maxTrackW = Math.max(0, rightX - rightReserve - textX);
-    const titleText = hud.title || '—';
-    const artistText = hud.artist ? ` · ${hud.artist}` : '';
+    const curReserve = typed.showCursor ? Math.round(8 * dpr) : 0;
+    const maxTrackW = Math.max(0, rightX - rightReserve - textX - curReserve);
 
     ctx.textAlign = 'left';
-    const titleShown = truncateText(ctx, titleText, maxTrackW);
+    const titleShown = truncateText(ctx, typed.titleShown, maxTrackW);
     ctx.fillStyle = `rgba(236, 240, 248, ${0.92 * dimAlpha})`;
     ctx.fillText(titleShown, textX, y);
 
-    if (artistText && titleShown === titleText) {
+    let cursorX = textX + ctx.measureText(titleShown).width;
+    if (typed.artistShown && titleShown === typed.titleShown) {
       const titleW = ctx.measureText(titleShown).width;
-      const artistShown = truncateText(ctx, artistText, maxTrackW - titleW);
+      const artistShown = truncateText(ctx, typed.artistShown, maxTrackW - titleW);
       if (artistShown) {
         ctx.fillStyle = `rgba(176, 184, 206, ${0.56 * dimAlpha})`;
         ctx.fillText(artistShown, textX + titleW, y);
+        cursorX += ctx.measureText(artistShown).width;
       }
+    }
+
+    if (typed.showCursor && maxTrackW > 0) {
+      const curW = Math.max(3, Math.round(5.5 * dpr));
+      const curH = Math.max(6, Math.round(fontPx * 0.95));
+      ctx.fillStyle = toCssRgb(accent, 0.9 * dimAlpha);
+      ctx.fillRect(Math.round(cursorX + 2 * dpr), Math.round(y - curH / 2), curW, curH);
     }
 
     return true;

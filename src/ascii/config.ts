@@ -5,6 +5,10 @@ export type AsciiRampStyle = 'code' | 'classic' | 'minimal' | 'blocks' | 'kataka
 
 export type CaptionStyle = 'off' | 'text' | 'swatches' | 'bar';
 
+export type TransitionStyle = 'none' | 'scanline' | 'decode' | 'beam';
+
+export type IdleMode = 'off' | 'prompt' | 'matrix' | 'waves';
+
 export interface AsciiSettings {
   /** Cell height in CSS pixels. Width follows the font advance. */
   cellSize: number;
@@ -12,6 +16,10 @@ export interface AsciiSettings {
   saturation: number;
   /** Glyph set used for the brightness ramp. */
   rampStyle: AsciiRampStyle;
+  /** Transition animation on track start, switch, and stop. */
+  transitionStyle: TransitionStyle;
+  /** Full-screen CRT animation when no media is playing. */
+  idleMode: IdleMode;
   /** In-universe track caption layout beneath the ASCII art. */
   captionStyle: CaptionStyle;
   /** Global ColorThief ambient phosphor wash strength (0 = off, 0.75 = default, up to 1.5). */
@@ -28,6 +36,8 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   cellSize: 10,
   saturation: 1.25,
   rampStyle: 'code',
+  transitionStyle: 'scanline',
+  idleMode: 'prompt',
   captionStyle: 'swatches',
   ambientWash: 0.75,
   bloom: 0.55,
@@ -70,6 +80,14 @@ export const RAMP_LEVELS: Record<AsciiRampStyle, number> = {
 };
 
 export const FONT_STACK = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+
+export const TRANSITION_DURATION_MS = {
+  switch: 720,
+  enter: 650,
+  exit: 450,
+} as const;
+
+export const TYPEWRITER_DURATION_MS = 650;
 
 /** Side length of the scratch canvas used to measure a cover's brightness range. */
 export const EXPOSURE_SAMPLE_SIZE = 96;

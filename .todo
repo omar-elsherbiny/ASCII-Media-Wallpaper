@@ -1,12 +1,11 @@
-- Unicode Braille character (more variety ascii ramp)
-- mouse effects
-- audio response
-- tv overlay
-- idle animation vhs, matrix, code
+- idle animation vhs, matrix, code, last
 - transition
 
+- mouse effects
+- audio response
 
-- remove if stopped -> idle animation vhs, matrix, code
-- add the track in universe + color picker
-- more global gradient instead of generic background
+- tv overlay
+
 - clear debug
+- category the settings
+- cull ascii ramps

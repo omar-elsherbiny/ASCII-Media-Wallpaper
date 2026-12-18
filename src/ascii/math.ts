@@ -245,3 +245,39 @@ export function formatTextProgressBar(ratio: number, slots = 12): TextProgressBa
     empty: ' '.repeat(safeSlots - filledCount),
   };
 }
+
+export function easeInOutCubic(t: number): number {
+  const x = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 1;
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
+export interface TypewriterSlice {
+  titleShown: string;
+  artistShown: string;
+  showCursor: boolean;
+}
+
+/** Reveal `title` then ` · artist` character-by-character over `progress` (0..1). */
+export function sliceTypewriter(
+  title: string,
+  artist: string,
+  progress: number
+): TypewriterSlice {
+  const safeTitle = title || '—';
+  const safeArtist = artist ? ` · ${artist}` : '';
+  const p = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 1;
+  if (p >= 1) {
+    return { titleShown: safeTitle, artistShown: safeArtist, showCursor: false };
+  }
+  const totalChars = safeTitle.length + safeArtist.length;
+  const shownChars = Math.max(1, Math.floor(p * totalChars));
+  const titleShown = safeTitle.slice(0, shownChars);
+  const artistChars = Math.max(0, shownChars - safeTitle.length);
+  const artistShown = safeArtist.slice(0, artistChars);
+  return { titleShown, artistShown, showCursor: true };
+}
+
+export function formatClock24(date: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}

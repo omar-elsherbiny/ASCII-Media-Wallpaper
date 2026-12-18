@@ -4,7 +4,11 @@ import {
   BACKGROUND_RGB,
   DEFAULT_ASCII_SETTINGS,
   EXPOSURE_SAMPLE_SIZE,
+  IdleMode,
+  TRANSITION_DURATION_MS,
+  TransitionStyle,
   TUNING,
+  TYPEWRITER_DURATION_MS,
 } from './config';
 import { createHudOverlay, HudState } from './hudOverlay';
 import {
@@ -12,7 +16,9 @@ import {
   computeCoverRect,
   computeExposure,
   CoverRect,
+  easeInOutCubic,
   Exposure,
+  formatClock24,
   Grid,
   hexToRgb01,
   pickAmbientColors,
@@ -24,6 +30,8 @@ import { FRAGMENT_SHADER, VERTEX_SHADER } from './shaders';
 const VIEWPORT_FILL = 0.84;
 const DOCK_RESERVED_CSS_PX = 388;
 const CAPTION_RESERVED_CSS_PX = 34;
+const IDLE_FAST_FRAME_MS = 33; // ~30 fps for animated Matrix / Waves / VHS idle
+const IDLE_PROMPT_FRAME_MS = 250; // 4 Hz for standby Terminal Prompt without VHS
 
 export interface AsciiRendererOptions {
   onGridChange?: (grid: Grid | null) => void;
@@ -55,11 +63,31 @@ const NOOP_RENDERER: AsciiRenderer = {
 const IDENTITY_EXPOSURE: Exposure = { low: 0, high: 1 };
 const DEFAULT_ACCENT: Rgb01 = [0.42, 0.56, 0.85];
 
+const TRANS_MODE_ID: Record<TransitionStyle, number> = {
+  none: 0,
+  scanline: 1,
+  decode: 2,
+  beam: 3,
+};
+
+const IDLE_MODE_ID: Record<IdleMode, number> = {
+  off: 0,
+  prompt: 1,
+  matrix: 2,
+  waves: 3,
+};
+
 const ASCII_UNIFORMS = [
-  'u_image', 'u_atlas', 'u_resolution', 'u_coverOrigin', 'u_coverSize', 'u_hasImage',
-  'u_coverAlpha', 'u_cell', 'u_grid', 'u_imageSize', 'u_glyphCount', 'u_expLow',
-  'u_expHigh', 'u_contrast', 'u_blackFloor', 'u_sharpen', 'u_chromaWeight',
-  'u_saturation', 'u_washA', 'u_washB', 'u_washC', 'u_washStrength', 'u_bg',
+  'u_image', 'u_prevImage', 'u_atlas', 'u_resolution',
+  'u_coverOrigin', 'u_coverSize', 'u_hasImage', 'u_coverAlpha',
+  'u_grid', 'u_imageSize', 'u_expLow', 'u_expHigh',
+  'u_prevOrigin', 'u_prevSize', 'u_hasPrev', 'u_prevAlpha',
+  'u_prevGrid', 'u_prevImageSize', 'u_prevExpLow', 'u_prevExpHigh',
+  'u_cell', 'u_glyphCount', 'u_contrast', 'u_blackFloor', 'u_sharpen',
+  'u_chromaWeight', 'u_saturation',
+  'u_transMode', 'u_transProgress', 'u_transKind', 'u_transSeed',
+  'u_idleMode', 'u_idleTime', 'u_idleAlpha',
+  'u_washA', 'u_washB', 'u_washC', 'u_washStrength', 'u_bg',
 ] as const;
 
 const BLOOM_UNIFORMS = ['u_tex', 'u_hud', 'u_outSize', 'u_dir', 'u_extract'] as const;
@@ -84,6 +112,7 @@ interface RenderTarget {
 interface GlResources {
   vao: WebGLVertexArrayObject;
   imageTex: WebGLTexture;
+  prevImageTex: WebGLTexture;
   atlasTex: WebGLTexture;
   hudTex: WebGLTexture;
   ascii: ProgramBundle<(typeof ASCII_UNIFORMS)[number]>;
@@ -164,9 +193,12 @@ function createGlResources(gl: WebGL2RenderingContext): GlResources {
 
   const vao = gl.createVertexArray();
   const imageTex = gl.createTexture();
+  const prevImageTex = gl.createTexture();
   const atlasTex = gl.createTexture();
   const hudTex = gl.createTexture();
-  if (!vao || !imageTex || !atlasTex || !hudTex) throw new Error('Could not create GL objects');
+  if (!vao || !imageTex || !prevImageTex || !atlasTex || !hudTex) {
+    throw new Error('Could not create GL objects');
+  }
 
   gl.bindTexture(gl.TEXTURE_2D, hudTex);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
@@ -177,6 +209,7 @@ function createGlResources(gl: WebGL2RenderingContext): GlResources {
   return {
     vao,
     imageTex,
+    prevImageTex,
     atlasTex,
     hudTex,
     ascii,
@@ -260,6 +293,27 @@ export function createAsciiRenderer(
   let imageW = 0;
   let imageH = 0;
   let exposure: Exposure = IDENTITY_EXPOSURE;
+
+  // Outgoing cover snapshot for transitions
+  let hasPrev = false;
+  let prevW = 0;
+  let prevH = 0;
+  let prevExposure: Exposure = IDENTITY_EXPOSURE;
+  let prevPaused = false;
+
+  // Transition clock (0 = switch, 1 = enter, 2 = exit)
+  let transActive = false;
+  let transKind: 0 | 1 | 2 = 0;
+  let transMode: TransitionStyle = 'none';
+  let transStartMs = 0;
+  let transDurationMs = 0;
+  let transSeed = 0;
+
+  // Typewriter reveal for track caption
+  let captionRevealStartMs = 0;
+  let captionTypeActive = false;
+  let lastTrackKey = '';
+
   let atlas: GlyphAtlas | null = null;
   let atlasStale = true;
   let grid: Grid | null = null;
@@ -301,8 +355,9 @@ export function createAsciiRenderer(
   let rafId: number | null = null;
   let drawQueued = false;
   let lastTickMs = performance.now();
+  let lastDrawnMs = 0;
   let lastTimeSec = 0;
-  const startMs = performance.now();
+  let idleTimeSec = 0;
 
   function dpr(): number {
     return window.devicePixelRatio || 1;
@@ -320,6 +375,43 @@ export function createAsciiRenderer(
       targetWashStrength = nextStrength;
       washTransitioning = true;
     }
+  }
+
+  function swapImageHandles(): void {
+    const tmp = res.imageTex;
+    res.imageTex = res.prevImageTex;
+    res.prevImageTex = tmp;
+  }
+
+  function snapshotActiveToPrev(): void {
+    if (!image) return;
+    swapImageHandles();
+    hasPrev = true;
+    prevW = imageW;
+    prevH = imageH;
+    prevExposure = exposure;
+    prevPaused = paused;
+  }
+
+  function startTransition(kind: 0 | 1 | 2, now: number): void {
+    if (settings.transitionStyle === 'none') {
+      transActive = false;
+      hasPrev = false;
+      return;
+    }
+    transKind = kind;
+    transMode = settings.transitionStyle;
+    transStartMs = now;
+    transDurationMs =
+      kind === 0
+        ? TRANSITION_DURATION_MS.switch
+        : kind === 1
+          ? TRANSITION_DURATION_MS.enter
+          : TRANSITION_DURATION_MS.exit;
+    transSeed = ((transSeed + 1.37) % 97.0);
+    transActive = true;
+    sceneDirty = true;
+    bloomDirty = true;
   }
 
   function ensureAtlas(): GlyphAtlas {
@@ -362,7 +454,9 @@ export function createAsciiRenderer(
     width: number;
     height: number;
     ratio: number;
+    rightReserve: number;
     rect: CoverRect | null;
+    prevRect: CoverRect | null;
   } {
     const ratio = dpr();
     const w = Math.max(1, Math.round(window.innerWidth * ratio));
@@ -380,17 +474,33 @@ export function createAsciiRenderer(
     sizeTarget(gl, res.fboBloomA, bw, bh);
     sizeTarget(gl, res.fboBloomB, bw, bh);
 
+    const rightReserve = debugOpen ? Math.round(DOCK_RESERVED_CSS_PX * ratio) : 0;
+    const captionReserve =
+      settings.captionStyle !== 'off' ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
+
+    const prevRect =
+      hasPrev && prevW > 0 && prevH > 0
+        ? computeCoverRect(
+            w,
+            h,
+            prevW,
+            prevH,
+            a.cellW,
+            a.cellH,
+            VIEWPORT_FILL,
+            rightReserve,
+            captionReserve
+          )
+        : null;
+
     if (!image) {
       if (grid !== null) {
         grid = null;
         options.onGridChange?.(null);
       }
-      return { width: w, height: h, ratio, rect: null };
+      return { width: w, height: h, ratio, rightReserve, rect: null, prevRect };
     }
 
-    const rightReserve = debugOpen ? Math.round(DOCK_RESERVED_CSS_PX * ratio) : 0;
-    const captionReserve =
-      settings.captionStyle !== 'off' ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
     const rect = computeCoverRect(
       w,
       h,
@@ -409,15 +519,29 @@ export function createAsciiRenderer(
       sceneDirty = true;
     }
 
-    return { width: w, height: h, ratio, rect };
+    return { width: w, height: h, ratio, rightReserve, rect, prevRect };
   }
 
   function syncHudTexture(
+    now: number,
     w: number,
     h: number,
     ratio: number,
-    rect: CoverRect | null
+    rightReserve: number,
+    rect: CoverRect | null,
+    idleAlpha: number
   ): void {
+    let captionReveal = 1;
+    if (captionTypeActive && image) {
+      const elapsed = Math.max(0, now - captionRevealStartMs);
+      if (elapsed >= TYPEWRITER_DURATION_MS) {
+        captionTypeActive = false;
+      } else {
+        captionReveal = elapsed / TYPEWRITER_DURATION_MS;
+      }
+    }
+
+    const cursorOn = (now % 1100) < 700;
     const repainted = hudOverlay.paint(
       w,
       h,
@@ -429,8 +553,16 @@ export function createAsciiRenderer(
         swatches: paletteSwatches,
         accent: hudAccent,
       },
-      settings.captionStyle,
-      settings.saturation
+      {
+        captionStyle: settings.captionStyle,
+        saturation: settings.saturation,
+        captionReveal,
+        idleMode: settings.idleMode,
+        idleAlpha,
+        promptCursorOn: cursorOn,
+        clock24: formatClock24(new Date()),
+        rightReservePx: rightReserve,
+      }
     );
     if (repainted || hudTexDirty) {
       gl.activeTexture(gl.TEXTURE2);
@@ -447,7 +579,10 @@ export function createAsciiRenderer(
     a: GlyphAtlas,
     w: number,
     h: number,
-    rect: CoverRect | null
+    rect: CoverRect | null,
+    prevRect: CoverRect | null,
+    transProgress: number,
+    idleAlpha: number
   ): void {
     const u = res.ascii.uniforms;
     gl.bindFramebuffer(gl.FRAMEBUFFER, res.fboScene.fbo);
@@ -458,12 +593,15 @@ export function createAsciiRenderer(
     gl.bindTexture(gl.TEXTURE_2D, res.imageTex);
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, res.atlasTex);
+    gl.activeTexture(gl.TEXTURE3);
+    gl.bindTexture(gl.TEXTURE_2D, res.prevImageTex);
 
     gl.uniform1i(u.u_image, 0);
     gl.uniform1i(u.u_atlas, 1);
+    gl.uniform1i(u.u_prevImage, 3);
     gl.uniform2f(u.u_resolution, w, h);
+
     if (rect) {
-      // Convert top-down physical Y into WebGL bottom-up gl_FragCoord origin.
       gl.uniform2i(u.u_coverOrigin, rect.x, h - rect.y - rect.height);
       gl.uniform2i(u.u_coverSize, rect.width, rect.height);
       gl.uniform1i(u.u_hasImage, 1);
@@ -473,17 +611,43 @@ export function createAsciiRenderer(
       gl.uniform1i(u.u_hasImage, 0);
     }
     gl.uniform1f(u.u_coverAlpha, paused ? 0.45 : 1.0);
-    gl.uniform2i(u.u_cell, a.cellW, a.cellH);
     gl.uniform2f(u.u_grid, rect ? rect.cols : 1, rect ? rect.rows : 1);
     gl.uniform2f(u.u_imageSize, Math.max(1, imageW), Math.max(1, imageH));
-    gl.uniform1i(u.u_glyphCount, a.glyphCount);
     gl.uniform1f(u.u_expLow, exposure.low);
     gl.uniform1f(u.u_expHigh, exposure.high);
+
+    if (prevRect && hasPrev) {
+      gl.uniform2i(u.u_prevOrigin, prevRect.x, h - prevRect.y - prevRect.height);
+      gl.uniform2i(u.u_prevSize, prevRect.width, prevRect.height);
+      gl.uniform1i(u.u_hasPrev, 1);
+    } else {
+      gl.uniform2i(u.u_prevOrigin, 0, 0);
+      gl.uniform2i(u.u_prevSize, 0, 0);
+      gl.uniform1i(u.u_hasPrev, 0);
+    }
+    gl.uniform1f(u.u_prevAlpha, prevPaused ? 0.45 : 1.0);
+    gl.uniform2f(u.u_prevGrid, prevRect ? prevRect.cols : 1, prevRect ? prevRect.rows : 1);
+    gl.uniform2f(u.u_prevImageSize, Math.max(1, prevW), Math.max(1, prevH));
+    gl.uniform1f(u.u_prevExpLow, prevExposure.low);
+    gl.uniform1f(u.u_prevExpHigh, prevExposure.high);
+
+    gl.uniform2i(u.u_cell, a.cellW, a.cellH);
+    gl.uniform1i(u.u_glyphCount, a.glyphCount);
     gl.uniform1f(u.u_contrast, TUNING.contrast);
     gl.uniform1f(u.u_blackFloor, TUNING.blackFloor);
     gl.uniform1f(u.u_sharpen, TUNING.sharpen);
     gl.uniform1f(u.u_chromaWeight, TUNING.chromaWeight);
     gl.uniform1f(u.u_saturation, settings.saturation);
+
+    gl.uniform1i(u.u_transMode, transActive ? TRANS_MODE_ID[transMode] : 0);
+    gl.uniform1f(u.u_transProgress, transProgress);
+    gl.uniform1i(u.u_transKind, transKind);
+    gl.uniform1f(u.u_transSeed, transSeed);
+
+    gl.uniform1i(u.u_idleMode, IDLE_MODE_ID[settings.idleMode]);
+    gl.uniform1f(u.u_idleTime, idleTimeSec);
+    gl.uniform1f(u.u_idleAlpha, idleAlpha);
+
     gl.uniform3f(u.u_washA, ...currentWash[0]);
     gl.uniform3f(u.u_washB, ...currentWash[1]);
     gl.uniform3f(u.u_washC, ...currentWash[2]);
@@ -575,28 +739,86 @@ export function createAsciiRenderer(
     sceneDirty = true;
   }
 
-  function drawFrame(now: number): void {
-    if (gl.isContextLost()) return;
-    const dtSec = (now - lastTickMs) / 1000;
+  function advanceTimeAndTransition(now: number): {
+    dtSec: number;
+    transProgress: number;
+    idleAlpha: number;
+  } {
+    const dtSec = Math.min(0.25, Math.max(0, (now - lastTickMs) / 1000));
     lastTickMs = now;
-    if (playing && image) {
-      lastTimeSec = ((now - startMs) / 1000) % 3600;
+
+    if ((playing && image && settings.vhs > 0) || transActive || (!image && settings.idleMode !== 'off' && settings.vhs > 0)) {
+      lastTimeSec = (lastTimeSec + dtSec) % 3600;
+    }
+    if (!image || (transActive && (transKind === 1 || transKind === 2))) {
+      if (settings.idleMode === 'matrix' || settings.idleMode === 'waves') {
+        idleTimeSec = (idleTimeSec + dtSec) % 3600;
+        sceneDirty = true;
+      }
     }
 
+    let transProgress = 1;
+    if (transActive) {
+      const raw = (now - transStartMs) / Math.max(1, transDurationMs);
+      if (raw >= 1) {
+        transActive = false;
+        hasPrev = false;
+        transProgress = 1;
+      } else {
+        transProgress = easeInOutCubic(raw);
+      }
+      sceneDirty = true;
+    }
+
+    let idleAlpha = 0;
+    if (!image && !transActive) {
+      idleAlpha = 1;
+    } else if (transActive && transKind === 1) {
+      idleAlpha = 1 - transProgress;
+    } else if (transActive && transKind === 2) {
+      idleAlpha = transProgress;
+    }
+
+    return { dtSec, transProgress, idleAlpha };
+  }
+
+  function drawFrame(): void {
+    if (gl.isContextLost()) return;
+    const now = performance.now();
+    lastDrawnMs = now;
+    const { dtSec, transProgress, idleAlpha } = advanceTimeAndTransition(now);
     advanceWashTransition(dtSec);
 
     gl.bindVertexArray(res.vao);
     const a = ensureAtlas();
-    const { width: w, height: h, ratio, rect } = layout(a);
+    const { width: w, height: h, ratio, rightReserve, rect, prevRect } = layout(a);
 
-    syncHudTexture(w, h, ratio, rect);
-    if (sceneDirty) renderScenePass(a, w, h, rect);
+    syncHudTexture(now, w, h, ratio, rightReserve, rect, idleAlpha);
+    if (sceneDirty) {
+      renderScenePass(a, w, h, rect, prevRect, transProgress, idleAlpha);
+    }
     if (bloomDirty && settings.bloom > 0) renderBloomPass();
     renderCompositePass(w, h, lastTimeSec);
   }
 
   function shouldAnimate(): boolean {
-    return (Boolean(image) && playing && settings.vhs > 0) || washTransitioning;
+    if (transActive || captionTypeActive || washTransitioning) return true;
+    if (Boolean(image) && playing && settings.vhs > 0) return true;
+    if (!image && settings.idleMode !== 'off') return true;
+    return false;
+  }
+
+  function getMinFrameGapMs(): number {
+    if (transActive || captionTypeActive || washTransitioning || (Boolean(image) && playing)) {
+      return 0; // Full 60 fps during transitions, typewriter, wash fade, and active playback
+    }
+    if (!image && settings.idleMode === 'prompt' && settings.vhs <= 0) {
+      return IDLE_PROMPT_FRAME_MS;
+    }
+    if (!image && settings.idleMode !== 'off') {
+      return IDLE_FAST_FRAME_MS;
+    }
+    return 0;
   }
 
   function stopLoop(): void {
@@ -614,8 +836,12 @@ export function createAsciiRenderer(
     if (rafId !== null) return;
 
     lastTickMs = performance.now();
-    const tick = (now: number): void => {
-      drawFrame(now);
+    const tick = (): void => {
+      const now = performance.now();
+      const gap = getMinFrameGapMs();
+      if (gap === 0 || now - lastDrawnMs >= gap) {
+        drawFrame();
+      }
       if (shouldAnimate()) {
         rafId = requestAnimationFrame(tick);
       } else {
@@ -628,13 +854,12 @@ export function createAsciiRenderer(
   function scheduleDraw(): void {
     if (shouldAnimate()) {
       syncLoop();
-      return;
     }
     if (drawQueued) return;
     drawQueued = true;
-    requestAnimationFrame((now) => {
+    requestAnimationFrame(() => {
       drawQueued = false;
-      drawFrame(now);
+      drawFrame();
     });
   }
 
@@ -651,6 +876,8 @@ export function createAsciiRenderer(
       mount.dataset.status = 'unavailable';
       return;
     }
+    hasPrev = false;
+    transActive = false;
     atlasStale = true;
     hudTexDirty = true;
     sceneDirty = true;
@@ -662,14 +889,31 @@ export function createAsciiRenderer(
   return {
     setImage(img) {
       if (img.naturalWidth === 0 || img.naturalHeight === 0) return;
+      const hadCover = Boolean(image);
+      if (hadCover) {
+        snapshotActiveToPrev();
+      }
+      const kind: 0 | 1 | 2 = hadCover || hasPrev ? 0 : 1;
+
       image = img;
       exposure = measureExposure(img);
       options.onExposureChange?.(exposure);
       uploadImage();
       updateWashTarget();
+
+      const now = performance.now();
+      startTransition(kind, now);
+      if (settings.transitionStyle !== 'none') {
+        captionRevealStartMs = now;
+        captionTypeActive = true;
+      } else {
+        captionTypeActive = false;
+      }
+
       sceneDirty = true;
       bloomDirty = true;
       mount.dataset.hasImage = 'true';
+      syncLoop();
       scheduleDraw();
     },
 
@@ -689,7 +933,6 @@ export function createAsciiRenderer(
       }
       paletteSwatches = swatches;
       hudAccent = targetWash[0] ? [...targetWash[0]] : [...DEFAULT_ACCENT];
-      // Snap colors when fading up from an empty screen so they don't wash through gray.
       if (currentWashStrength <= 0.005) {
         currentWash = [[...targetWash[0]], [...targetWash[1]], [...targetWash[2]]];
       }
@@ -697,11 +940,24 @@ export function createAsciiRenderer(
         washTransitioning = true;
         updateWashTarget();
       }
+      syncLoop();
       scheduleDraw();
     },
 
     setHud(hud) {
+      const nextTrackKey = hud.title || hud.artist ? `${hud.title}|${hud.artist}` : '';
+      if (nextTrackKey && nextTrackKey !== lastTrackKey) {
+        lastTrackKey = nextTrackKey;
+        if (settings.transitionStyle !== 'none') {
+          captionRevealStartMs = performance.now();
+          captionTypeActive = true;
+        }
+      } else if (!nextTrackKey) {
+        lastTrackKey = '';
+        captionTypeActive = false;
+      }
       hudState = { ...hud };
+      syncLoop();
       scheduleDraw();
     },
 
@@ -728,11 +984,17 @@ export function createAsciiRenderer(
         (patch.cellSize !== undefined && patch.cellSize !== settings.cellSize) ||
         (patch.saturation !== undefined && patch.saturation !== settings.saturation) ||
         (patch.rampStyle !== undefined && patch.rampStyle !== settings.rampStyle) ||
+        (patch.idleMode !== undefined && patch.idleMode !== settings.idleMode) ||
         (patch.captionStyle !== undefined && patch.captionStyle !== settings.captionStyle) ||
         (patch.ambientWash !== undefined && patch.ambientWash !== settings.ambientWash);
       const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
 
       Object.assign(settings, patch);
+      if (settings.transitionStyle === 'none') {
+        transActive = false;
+        hasPrev = false;
+        captionTypeActive = false;
+      }
       if (sceneChanged) sceneDirty = true;
       if (sceneChanged || bloomTurnedOn) bloomDirty = true;
       updateWashTarget();
@@ -746,10 +1008,27 @@ export function createAsciiRenderer(
     },
 
     clear() {
+      const hadActiveImage = Boolean(image);
+      const now = performance.now();
+
+      if (hadActiveImage && settings.transitionStyle !== 'none') {
+        snapshotActiveToPrev();
+        startTransition(2, now);
+      } else if (!hadActiveImage && transActive && transKind === 2) {
+        // Already running an exit transition from an earlier stop/disable callback; keep it.
+      } else {
+        hasPrev = false;
+        transActive = false;
+        currentWashStrength = 0;
+        washTransitioning = false;
+      }
+
       image = null;
       grid = null;
       paletteSwatches = [];
       hudAccent = [...DEFAULT_ACCENT];
+      lastTrackKey = '';
+      captionTypeActive = false;
       hudState = {
         hasImage: false,
         playing: false,
@@ -760,10 +1039,12 @@ export function createAsciiRenderer(
         clockText: '--:-- / --:--',
         progressRatio: 0,
       };
-      // Snap wash off immediately on stop so nothing lingers on the empty CRT.
-      currentWashStrength = 0;
+
       targetWashStrength = 0;
-      washTransitioning = false;
+      if (hasPrev && transActive) {
+        washTransitioning = true;
+      }
+
       sceneDirty = true;
       bloomDirty = true;
       mount.dataset.hasImage = 'false';

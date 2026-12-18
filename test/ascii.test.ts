@@ -3,10 +3,13 @@ import {
   computeCoverRect,
   computeExposure,
   computeGrid,
+  easeInOutCubic,
+  formatClock24,
   formatTextProgressBar,
   hexToRgb01,
   pickAmbientColors,
   pickEvenRamp,
+  sliceTypewriter,
 } from '../src/ascii/math';
 import { RAMP_CANDIDATES, RAMP_LEVELS } from '../src/ascii/config';
 import type { AsciiRampStyle } from '../src/ascii/config';
@@ -117,6 +120,28 @@ function check(condition: boolean, message: string): void {
     check(unique.has(' '), `${style} ramp includes space for empty dark cells`);
     check(unique.size >= RAMP_LEVELS[style], `${style} has enough unique glyphs for its level count`);
   }
+}
+
+// easeInOutCubic, sliceTypewriter, formatClock24
+{
+  check(easeInOutCubic(0) === 0 && easeInOutCubic(1) === 1, 'easing hits 0 and 1 endpoints');
+  check(easeInOutCubic(0.5) === 0.5, 'easing passes cleanly through 0.5');
+  check(easeInOutCubic(0.75) > easeInOutCubic(0.25), 'easing increases monotonically');
+
+  const s0 = sliceTypewriter('Lovers Rock', 'TV Girl', 0);
+  check(s0.titleShown === 'L' && s0.artistShown === '' && s0.showCursor, 'typewriter starts at 1st char with cursor');
+
+  const sMid = sliceTypewriter('Lovers Rock', 'TV Girl', 0.72);
+  check(sMid.titleShown === 'Lovers Rock' && sMid.artistShown.startsWith(' · ') && sMid.showCursor, 'typewriter reveals artist after title');
+
+  const sDone = sliceTypewriter('Lovers Rock', 'TV Girl', 1);
+  check(sDone.titleShown === 'Lovers Rock' && sDone.artistShown === ' · TV Girl' && !sDone.showCursor, 'typewriter hides cursor at 1.0');
+
+  const sSolo = sliceTypewriter('Untitled', '', 1);
+  check(sSolo.titleShown === 'Untitled' && sSolo.artistShown === '' && !sSolo.showCursor, 'typewriter handles empty artist');
+
+  const d = new Date(2026, 0, 1, 1, 5, 9);
+  check(formatClock24(d) === '01:05:09', 'formatClock24 zero-pads HH:MM:SS');
 }
 
 console.log('ALL HELPER TESTS PASSED');
