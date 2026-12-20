@@ -1,3 +1,5 @@
+import type { Rgb01 } from './math';
+
 // ASCII and CRT/VHS look. User-facing settings come from Wallpaper Engine (project.json).
 // Everything in TUNING is a fixed, hand-tuned value that works across very different covers.
 
@@ -36,8 +38,8 @@ export interface AsciiSettings {
   mouseSpotlight: boolean;
   /** Append bracketed [Album] tag in caption when non-empty and distinct from title. */
   showAlbumTitle: boolean;
-  /** Experimental shader-drawn Retro TV bezel overlay, aperture grille, and corner power LED. */
-  retroTvOverlay: boolean;
+  /** Phosphor tint color applied across all idle animations (default cool phosphor blue). */
+  idleColor: Rgb01;
 }
 
 export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
@@ -54,7 +56,7 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   audioReactivity: 0.75,
   mouseSpotlight: true,
   showAlbumTitle: false,
-  retroTvOverlay: false,
+  idleColor: [0.42, 0.72, 1.0],
 };
 
 export const TUNING = {

@@ -309,3 +309,17 @@ export function computeHudDimAlpha(coverAlpha: number): number {
     : 1;
   return 0.52 + (1.0 - 0.52) * t;
 }
+
+/** Parse a Wallpaper Engine space-separated RGB string ("r g b", 0..1) into Rgb01. */
+export function parseWeColor(value: unknown): Rgb01 | null {
+  if (typeof value !== 'string') return null;
+  const parts = value.trim().split(/\s+/);
+  if (parts.length !== 3) return null;
+  const nums = parts.map(Number);
+  if (nums.some((n) => !Number.isFinite(n))) return null;
+  return [
+    Math.min(1, Math.max(0, nums[0])),
+    Math.min(1, Math.max(0, nums[1])),
+    Math.min(1, Math.max(0, nums[2])),
+  ];
+}

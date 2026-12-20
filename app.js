@@ -383,7 +383,7 @@
     audioReactivity: 0.75,
     mouseSpotlight: true,
     showAlbumTitle: false,
-    retroTvOverlay: false
+    idleColor: [0.42, 0.72, 1]
   };
   var TUNING = {
     /** S-curve strength after exposure. 1 = off. */
@@ -678,6 +678,18 @@
     const t = Number.isFinite(coverAlpha) ? Math.min(1, Math.max(0, (coverAlpha - 0.45) / (1 - 0.45))) : 1;
     return 0.52 + (1 - 0.52) * t;
   }
+  function parseWeColor(value) {
+    if (typeof value !== "string") return null;
+    const parts = value.trim().split(/\s+/);
+    if (parts.length !== 3) return null;
+    const nums = parts.map(Number);
+    if (nums.some((n) => !Number.isFinite(n))) return null;
+    return [
+      Math.min(1, Math.max(0, nums[0])),
+      Math.min(1, Math.max(0, nums[1])),
+      Math.min(1, Math.max(0, nums[2]))
+    ];
+  }
 
   // src/ascii/atlas.ts
   function buildAtlas(cellH, rampStyle) {
@@ -784,11 +796,18 @@
       const lineH = Math.round(fontPx * 1.7);
       const y1 = Math.round(height / 2 - lineH * 0.5);
       const y2 = y1 + lineH;
-      const phosphorCool = applySaturation([0.62, 0.84, 1], opts.saturation);
-      const treeColor = toCssRgb(applySaturation([0.46, 0.62, 0.84], opts.saturation), 0.78 * alpha);
+      const idleBase = applySaturation(opts.idleColor, opts.saturation);
+      const treeColor = toCssRgb([idleBase[0] * 0.72, idleBase[1] * 0.72, idleBase[2] * 0.72], 0.82 * alpha);
       const hostColor = `rgba(226, 234, 248, ${0.88 * alpha})`;
       const mutedColor = `rgba(176, 190, 214, ${0.56 * alpha})`;
-      const accentColor = toCssRgb(phosphorCool, 0.94 * alpha);
+      const accentColor = toCssRgb(
+        [
+          Math.min(1, idleBase[0] * 0.85 + 0.15),
+          Math.min(1, idleBase[1] * 0.85 + 0.15),
+          Math.min(1, idleBase[2] * 0.85 + 0.15)
+        ],
+        0.95 * alpha
+      );
       const stemX = Math.round(startX + charW * 0.45) + 0.5;
       const dashEndX = Math.round(startX + charW * 1.75);
       const radius = Math.max(3, Math.round(charW * 0.55));
@@ -828,29 +847,28 @@
       if (alpha <= 0.01) return;
       const mainPx = Math.round(13 * dpr);
       const subPx = Math.round(10 * dpr);
-      const label = "[ NO SIGNAL // CH-03 ]";
-      const subLabel = `STANDBY \xB7 ${opts.clock24}`;
+      const label = "NO SIGNAL";
+      const subLabel = opts.clock24;
       ctx.font = `${mainPx}px ${FONT_STACK}`;
       const mainW = ctx.measureText(label).width;
       const dotSize = Math.round(5 * dpr);
       const dotGap = Math.round(10 * dpr);
-      const padX = Math.round(22 * dpr);
+      const padX = Math.round(24 * dpr);
       const padY = Math.round(14 * dpr);
       const boxW = Math.round(mainW + dotSize + dotGap + padX * 2);
       const boxH = Math.round(mainPx + subPx + Math.round(10 * dpr) + padY * 2);
       const usableW = Math.max(boxW + 20 * dpr, width - opts.rightReservePx);
       const boxX = Math.round((usableW - boxW) / 2);
       const boxY = Math.round((height - boxH) / 2);
-      const coolRgb = applySaturation([0.66, 0.84, 1], opts.saturation);
-      const amberRgb = applySaturation([0.96, 0.64, 0.28], opts.saturation);
+      const idleBase = applySaturation(opts.idleColor, opts.saturation);
       ctx.fillStyle = `rgba(6, 8, 13, ${0.78 * alpha})`;
       ctx.fillRect(boxX, boxY, boxW, boxH);
-      ctx.strokeStyle = toCssRgb(coolRgb, 0.36 * alpha);
+      ctx.strokeStyle = toCssRgb(idleBase, 0.42 * alpha);
       ctx.lineWidth = Math.max(1, Math.round(1 * dpr));
       ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1);
       const rowY = boxY + padY + Math.round(mainPx * 0.52);
       const rowStartX = boxX + padX;
-      ctx.fillStyle = toCssRgb(amberRgb, (opts.promptCursorOn ? 0.95 : 0.28) * alpha);
+      ctx.fillStyle = toCssRgb(idleBase, (opts.promptCursorOn ? 0.95 : 0.25) * alpha);
       ctx.beginPath();
       ctx.arc(rowStartX + dotSize / 2, rowY, dotSize / 2, 0, Math.PI * 2);
       ctx.fill();
@@ -906,7 +924,8 @@
           opts.clock24,
           opts.promptCursorOn ? "1" : "0",
           opts.saturation.toFixed(2),
-          opts.idleAlpha.toFixed(2)
+          opts.idleAlpha.toFixed(2),
+          opts.idleColor.map((v) => Math.round(v * 255)).join(",")
         ].join("|");
       } else {
         nextKey = `${width}|${height}|empty`;
@@ -1093,10 +1112,6 @@ uniform float u_audioBeat;
 uniform float u_audioStrength;
 uniform vec2 u_mouse;
 
-// Experimental Retro TV Overlay (isolated; default 0.0)
-uniform float u_tvOverlay;      // 0.0 = off, 1.0 = on
-uniform int u_ledState;         // 0 = idle amber, 1 = paused dim, 2 = playing green
-
 out vec4 outColor;
 
 float hash12(vec2 p) {
@@ -1116,21 +1131,15 @@ float vhsNoise(vec2 p) {
   );
 }
 
-float roundBoxSdf(vec2 p, vec2 b, float r) {
-  vec2 q = abs(p) - b + vec2(r);
-  return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
-}
-
 void main() {
   vec2 uv = gl_FragCoord.xy / u_resolution;
-  bool tvOn = u_tvOverlay > 0.5;
-  vec2 tvCentered = tvOn ? (uv - 0.5) / vec2(0.92, 0.90) * 2.0 : uv * 2.0 - 1.0;
-  float r2 = dot(tvCentered, tvCentered);
+  vec2 centered = uv * 2.0 - 1.0;
+  float r2 = dot(centered, centered);
 
-  // 1. Subtle CRT barrel fisheye + micro bass kick breathe across the display
-  float k = u_fisheye * 0.14 + (tvOn ? 0.065 : 0.0) + u_audioBeat * 0.018 * u_audioStrength;
+  // 1. Subtle CRT barrel fisheye + micro bass kick breathe across the entire display
+  float k = u_fisheye * 0.14 + u_audioBeat * 0.018 * u_audioStrength;
   float breathe = 1.0 - u_audioBeat * 0.008 * u_audioStrength;
-  vec2 fishUv = tvCentered * breathe * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
+  vec2 fishUv = centered * breathe * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
 
   // Curved screen boundary mask so edges outside [0, 1] fall cleanly to u_bg
   vec2 edge = smoothstep(vec2(0.0), vec2(0.008), fishUv) *
@@ -1199,51 +1208,6 @@ void main() {
   col *= vig;
 
   col = mix(u_bg, max(col, vec3(0.0)), inside);
-
-  // 7. Experimental Retro TV Overlay: rounded glass mask, scanlines, grille, bezel & power LED
-  if (tvOn) {
-    float aspect = u_resolution.x / max(1.0, u_resolution.y);
-    vec2 ap = (uv - 0.5) * vec2(aspect, 1.0);
-    vec2 halfBox = vec2(0.455 * aspect, 0.445);
-    float cornerR = 0.055;
-    float d = roundBoxSdf(ap, halfBox, cornerR);
-
-    // Subtle scanlines & vertical aperture grille inside the CRT glass
-    float scanline = 0.90 + 0.10 * sin(gl_FragCoord.y * 3.14159);
-    float grille = 0.96 + 0.04 * cos(gl_FragCoord.x * 2.0944);
-    col *= scanline * grille;
-
-    // Inner glass corner shadow just inside the bezel lip
-    float innerShadow = smoothstep(-0.042, 0.0, d);
-    col *= mix(1.0, 0.35, innerShadow);
-
-    // Matte dark vintage monitor bezel outside rounded glass mask
-    float bevel = smoothstep(0.0, 0.018, d);
-    float bezelGrain = (hash12(gl_FragCoord.xy * 0.5) - 0.5) * 0.014;
-    vec3 bezelBase = mix(vec3(0.055, 0.062, 0.080), vec3(0.095, 0.106, 0.132), clamp(uv.y, 0.0, 1.0));
-    vec3 bezelCol = (bezelBase + bezelGrain) * mix(0.82, 1.0, bevel);
-
-    // Faint phosphor spill along the inner recessed lip
-    float lipRim = exp(-abs(d - 0.005) * 140.0) * 0.18;
-    bezelCol += vec3(0.32, 0.40, 0.56) * lipRim;
-
-    // Outer recessed chassis edge line
-    float outerEdge = smoothstep(0.036, 0.042, d);
-    bezelCol *= mix(1.0, 0.65, outerEdge);
-
-    // Bottom-right status LED on the bezel
-    vec2 ledPos = vec2(halfBox.x - 0.065, -halfBox.y - 0.026);
-    float ledDist = length(ap - ledPos);
-    vec3 ledTint = u_ledState == 2
-      ? vec3(0.24, 0.96, 0.48)
-      : (u_ledState == 1 ? vec3(0.95, 0.62, 0.18) * 0.55 : vec3(0.95, 0.58, 0.18));
-    float ledCore = smoothstep(0.0065, 0.0025, ledDist);
-    float ledHalo = exp(-ledDist * 75.0) * 0.48;
-    bezelCol += ledTint * (ledCore * 1.15 + ledHalo);
-
-    col = mix(col, bezelCol, smoothstep(-0.003, 0.004, d));
-  }
-
   outColor = vec4(col, 1.0);
 }
 `;
@@ -1300,6 +1264,7 @@ uniform int u_idleMode;         // 0=off, 1=prompt, 2=torus, 3=scope, 4=static
 uniform float u_idleTime;
 uniform float u_idleAlpha;
 uniform float u_idleCenterX;    // unobstructed horizontal center (0..1)
+uniform vec3 u_idleColor;       // user-picked phosphor tint for idle modes
 
 uniform vec3 u_washA;           // 3 ColorThief ambient phosphor hues
 uniform vec3 u_washB;
@@ -1361,20 +1326,6 @@ float mouseSpotAt(vec2 px) {
   return exp(-dot(d, d) / (r * r * 0.42)) * clamp(u_mouseActive, 0.0, 1.5);
 }
 
-// Experimental horizontal phosphor streak & blooming scanline underline under cursor.
-float mouseStreakAt(vec2 px) {
-  if (u_mouseActive <= 0.001) return 0.0;
-  float r = mouseRadiusPx();
-  vec2 d = (px - u_mousePx) * vec2(0.42, 1.55);
-  return exp(-dot(d, d) / (r * r * 0.48)) * clamp(u_mouseActive, 0.0, 1.5);
-}
-
-float mouseUnderlineMask(ivec2 inCell) {
-  if (inCell.y == 0) return 1.0;
-  if (inCell.y == 1) return 0.42;
-  return 0.0;
-}
-
 vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
   float breathe = 1.0 + (u_audioMid * 0.36 + u_audioBass * 0.22) * u_audioStrength;
   float effStrength = u_washStrength * breathe;
@@ -1402,10 +1353,9 @@ vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
   }
 
   float spot = mouseSpotAt(fragPx);
-  float streak = mouseStreakAt(fragPx);
-  if (spot > 0.001 || streak > 0.001) {
+  if (spot > 0.001) {
     vec3 halo = mix(vec3(0.05, 0.08, 0.13), u_washA * 0.14, clamp(u_washStrength, 0.0, 1.0));
-    bgOut = clamp(bgOut + applySat(halo) * (spot * 0.48 + streak * 0.32), 0.0, 1.0);
+    bgOut = clamp(bgOut + applySat(halo) * spot * 0.55, 0.0, 1.0);
   }
   return bgOut;
 }
@@ -1428,11 +1378,11 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
   ivec2 inCell = px - cell * u_cell;
   vec2 cellCenterPx = (vec2(cell) + 0.5) * vec2(u_cell);
   float spot = mouseSpotAt(cellCenterPx);
-  float streak = mouseStreakAt(cellCenterPx);
-  float underline = mouseUnderlineMask(inCell) * streak;
   float audioBoost = u_audioBass * u_audioStrength;
   float aspect = u_resolution.x / max(1.0, u_resolution.y);
   vec2 gp = cellCenterPx / u_resolution;
+  vec3 idleHi = mix(u_idleColor, vec3(1.0), 0.55);
+  vec3 idleLo = u_idleColor * 0.42;
 
   // Mode 2: 3D ASCII Torus (iconic raymarched SDF donut using active ramp atlas).
   if (u_idleMode == 2) {
@@ -1490,13 +1440,9 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
       0
     ).a;
 
-    vec3 ink = applySat(mix(vec3(0.20, 0.44, 0.82), vec3(0.84, 0.95, 1.0), lit));
+    vec3 ink = applySat(mix(idleLo, idleHi, lit));
     ink = clamp(ink * (1.0 + spot * 0.35 + audioBoost * 0.2), 0.0, 1.0);
-    vec3 col = mix(baseBg, ink, clamp(cov * (0.45 + 0.55 * lit) * u_idleAlpha, 0.0, 1.0));
-    if (underline > 0.01) {
-      col = mix(col, min(ink * 1.25 + vec3(0.12), vec3(1.0)), clamp(underline * 0.58 * u_idleAlpha, 0.0, 1.0));
-    }
-    return col;
+    return mix(baseBg, ink, clamp(cov * (0.45 + 0.55 * lit) * u_idleAlpha, 0.0, 1.0));
   }
 
   // Mode 3: ASCII Oscilloscope \u2014 horizontal dual-trace phosphor carrier wave + graticule.
@@ -1540,15 +1486,11 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
     ).a;
 
     vec3 ink = signal > 0.01
-      ? applySat(mix(vec3(0.18, 0.44, 0.80), vec3(0.80, 0.96, 1.0), trace1))
-      : applySat(vec3(0.24, 0.34, 0.48));
+      ? applySat(mix(idleLo, idleHi, trace1))
+      : applySat(mix(vec3(0.20, 0.24, 0.32), u_idleColor * 0.48, 0.55));
     ink = clamp(ink * (1.0 + spot * 0.36 + audioBoost * 0.22), 0.0, 1.0);
     float alpha = signal > 0.01 ? (0.38 + 0.62 * signal) : 0.24;
-    vec3 col = mix(baseBg, ink, clamp(cov * alpha * u_idleAlpha, 0.0, 1.0));
-    if (underline > 0.01 && signal > 0.05) {
-      col = mix(col, min(ink * 1.25 + vec3(0.12), vec3(1.0)), clamp(underline * 0.6 * u_idleAlpha, 0.0, 1.0));
-    }
-    return col;
+    return mix(baseBg, ink, clamp(cov * alpha * u_idleAlpha, 0.0, 1.0));
   }
 
   // Mode 4: CRT Standby Static \u2014 moody low-contrast ASCII snow + gentle interference bar.
@@ -1565,7 +1507,9 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
     ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
     0
   ).a;
-  vec3 snowInk = applySat(mix(vec3(0.22, 0.27, 0.36), vec3(0.56, 0.66, 0.82), bar + spot * 0.45));
+  vec3 snowBase = mix(vec3(0.22, 0.25, 0.32), u_idleColor * 0.52, 0.38);
+  vec3 snowPeak = mix(vec3(0.48, 0.54, 0.64), idleHi, 0.52);
+  vec3 snowInk = applySat(mix(snowBase, snowPeak, bar + spot * 0.45));
   float snowAlpha = (0.14 + 0.20 * grainVal + bar * 0.12 + spot * 0.18) * u_idleAlpha;
   return mix(baseBg, snowInk, clamp(cov * snowAlpha, 0.0, 1.0));
 }
@@ -1666,17 +1610,7 @@ vec4 evalCover(
     ink = mix(ink, applySat(vec3(0.75, 0.94, 1.0)), flashTint * 0.55);
   }
 
-  float finalCov = coverage;
-  float streak = mouseStreakAt(cellCenterPx);
-  float underlineMask = mouseUnderlineMask(inCell);
-  if (streak > 0.01 && underlineMask > 0.0 && l > 0.03) {
-    float uAlpha = underlineMask * streak * smoothstep(0.03, 0.25, l) * 0.72;
-    vec3 uCol = mix(ink, vec3(0.84, 0.94, 1.0), 0.35);
-    ink = mix(uCol, ink, coverage);
-    finalCov = max(coverage, uAlpha);
-  }
-
-  return vec4(ink, finalCov * alphaScale);
+  return vec4(ink, coverage * alphaScale);
 }
 
 vec4 evalBeamSample(
@@ -2042,6 +1976,7 @@ void main() {
     "u_idleTime",
     "u_idleAlpha",
     "u_idleCenterX",
+    "u_idleColor",
     "u_washA",
     "u_washB",
     "u_washC",
@@ -2071,9 +2006,7 @@ void main() {
     "u_audioEnergy",
     "u_audioBeat",
     "u_audioStrength",
-    "u_mouse",
-    "u_tvOverlay",
-    "u_ledState"
+    "u_mouse"
   ];
   function compile(gl, type, source) {
     const shader = gl.createShader(type);
@@ -2443,6 +2376,7 @@ void main() {
           hudDimAlpha: computeHudDimAlpha(currentCoverAlpha),
           idleMode: settings.idleMode,
           idleAlpha,
+          idleColor: settings.idleColor,
           promptCursorOn: cursorOn,
           clock24: formatClock24(/* @__PURE__ */ new Date()),
           rightReservePx: rightReserve,
@@ -2524,6 +2458,7 @@ void main() {
       gl.uniform1f(u.u_idleAlpha, idleAlpha);
       const idleCenterX = Math.max(0.25, (w - rightReserve) * 0.5 / Math.max(1, w));
       gl.uniform1f(u.u_idleCenterX, idleCenterX);
+      gl.uniform3f(u.u_idleColor, ...settings.idleColor);
       gl.uniform3f(u.u_washA, ...currentWash[0]);
       gl.uniform3f(u.u_washB, ...currentWash[1]);
       gl.uniform3f(u.u_washC, ...currentWash[2]);
@@ -2598,8 +2533,6 @@ void main() {
         (mouseFrame.x * 2 - 1) * spotScale,
         ((1 - mouseFrame.y) * 2 - 1) * spotScale
       );
-      gl.uniform1f(u.u_tvOverlay, settings.retroTvOverlay ? 1 : 0);
-      gl.uniform1i(u.u_ledState, image ? paused ? 1 : 2 : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     function advanceDampers(dtSec) {
@@ -2898,7 +2831,7 @@ void main() {
         scheduleDraw();
       },
       updateSettings(patch) {
-        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight || patch.showAlbumTitle !== void 0 && patch.showAlbumTitle !== settings.showAlbumTitle || patch.retroTvOverlay !== void 0 && patch.retroTvOverlay !== settings.retroTvOverlay;
+        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight || patch.showAlbumTitle !== void 0 && patch.showAlbumTitle !== settings.showAlbumTitle || patch.idleColor !== void 0;
         const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
         Object.assign(settings, patch);
         if (settings.transitionStyle === "none") {
@@ -3013,7 +2946,7 @@ void main() {
       audioReactivity: requireEl("#ctl-audioReactivity-val"),
       mouseSpotlight: requireEl("#ctl-mouseSpotlight-val"),
       showAlbumTitle: requireEl("#ctl-showAlbumTitle-val"),
-      retroTvOverlay: requireEl("#ctl-retroTvOverlay-val")
+      idleColor: requireEl("#ctl-idleColor-val")
     };
     function syncReadouts() {
       readouts.captionStyle.textContent = current.captionStyle;
@@ -3029,7 +2962,7 @@ void main() {
       readouts.audioReactivity.textContent = current.audioReactivity.toFixed(2);
       readouts.mouseSpotlight.textContent = String(current.mouseSpotlight);
       readouts.showAlbumTitle.textContent = String(current.showAlbumTitle);
-      readouts.retroTvOverlay.textContent = String(current.retroTvOverlay);
+      readouts.idleColor.textContent = current.idleColor.map((v) => v.toFixed(2)).join(" ");
     }
     stage.dataset.debug = "false";
     syncReadouts();
@@ -3070,9 +3003,9 @@ void main() {
         if (typeof albumToggle === "boolean") {
           patch.showAlbumTitle = albumToggle;
         }
-        const tvOverlay = props.retroTvOverlay?.value;
-        if (typeof tvOverlay === "boolean") {
-          patch.retroTvOverlay = tvOverlay;
+        const parsedIdleColor = parseWeColor(props.idleColor?.value);
+        if (parsedIdleColor) {
+          patch.idleColor = parsedIdleColor;
         }
         const debug = props.showDebug?.value;
         if (typeof debug === "boolean") {

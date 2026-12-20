@@ -9,6 +9,7 @@ import {
   formatClock24,
   formatTextProgressBar,
   hexToRgb01,
+  parseWeColor,
   pickAmbientColors,
   pickEvenRamp,
   sliceTypewriter,
@@ -157,6 +158,12 @@ function check(condition: boolean, message: string): void {
   check(formatCaptionSuffix('Lovers Rock', '', 'French Exit', true) === ' [French Exit]', 'handles missing artist with album');
   const sAlb = sliceTypewriter('Lovers Rock', 'TV Girl', 1, ' · TV Girl [French Exit]');
   check(sAlb.artistShown === ' · TV Girl [French Exit]', 'typewriter respects suffix override');
+
+  const wc = parseWeColor('0.42 0.72 1');
+  check(!!wc && Math.abs(wc[0] - 0.42) < 1e-9 && wc[2] === 1, 'parses WE rgb string');
+  const clamped = parseWeColor('-0.5 2 0.5');
+  check(!!clamped && clamped[0] === 0 && clamped[1] === 1 && clamped[2] === 0.5, 'clamps WE rgb string');
+  check(parseWeColor('bad') === null && parseWeColor(42) === null, 'rejects invalid WE color');
 
   const d = new Date(2026, 0, 1, 1, 5, 9);
   check(formatClock24(d) === '01:05:09', 'formatClock24 zero-pads HH:MM:SS');

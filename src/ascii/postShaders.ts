@@ -59,10 +59,6 @@ uniform float u_audioBeat;
 uniform float u_audioStrength;
 uniform vec2 u_mouse;
 
-// Experimental Retro TV Overlay (isolated; default 0.0)
-uniform float u_tvOverlay;      // 0.0 = off, 1.0 = on
-uniform int u_ledState;         // 0 = idle amber, 1 = paused dim, 2 = playing green
-
 out vec4 outColor;
 
 float hash12(vec2 p) {
@@ -82,21 +78,15 @@ float vhsNoise(vec2 p) {
   );
 }
 
-float roundBoxSdf(vec2 p, vec2 b, float r) {
-  vec2 q = abs(p) - b + vec2(r);
-  return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
-}
-
 void main() {
   vec2 uv = gl_FragCoord.xy / u_resolution;
-  bool tvOn = u_tvOverlay > 0.5;
-  vec2 tvCentered = tvOn ? (uv - 0.5) / vec2(0.92, 0.90) * 2.0 : uv * 2.0 - 1.0;
-  float r2 = dot(tvCentered, tvCentered);
+  vec2 centered = uv * 2.0 - 1.0;
+  float r2 = dot(centered, centered);
 
-  // 1. Subtle CRT barrel fisheye + micro bass kick breathe across the display
-  float k = u_fisheye * 0.14 + (tvOn ? 0.065 : 0.0) + u_audioBeat * 0.018 * u_audioStrength;
+  // 1. Subtle CRT barrel fisheye + micro bass kick breathe across the entire display
+  float k = u_fisheye * 0.14 + u_audioBeat * 0.018 * u_audioStrength;
   float breathe = 1.0 - u_audioBeat * 0.008 * u_audioStrength;
-  vec2 fishUv = tvCentered * breathe * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
+  vec2 fishUv = centered * breathe * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
 
   // Curved screen boundary mask so edges outside [0, 1] fall cleanly to u_bg
   vec2 edge = smoothstep(vec2(0.0), vec2(0.008), fishUv) *
@@ -165,51 +155,6 @@ void main() {
   col *= vig;
 
   col = mix(u_bg, max(col, vec3(0.0)), inside);
-
-  // 7. Experimental Retro TV Overlay: rounded glass mask, scanlines, grille, bezel & power LED
-  if (tvOn) {
-    float aspect = u_resolution.x / max(1.0, u_resolution.y);
-    vec2 ap = (uv - 0.5) * vec2(aspect, 1.0);
-    vec2 halfBox = vec2(0.455 * aspect, 0.445);
-    float cornerR = 0.055;
-    float d = roundBoxSdf(ap, halfBox, cornerR);
-
-    // Subtle scanlines & vertical aperture grille inside the CRT glass
-    float scanline = 0.90 + 0.10 * sin(gl_FragCoord.y * 3.14159);
-    float grille = 0.96 + 0.04 * cos(gl_FragCoord.x * 2.0944);
-    col *= scanline * grille;
-
-    // Inner glass corner shadow just inside the bezel lip
-    float innerShadow = smoothstep(-0.042, 0.0, d);
-    col *= mix(1.0, 0.35, innerShadow);
-
-    // Matte dark vintage monitor bezel outside rounded glass mask
-    float bevel = smoothstep(0.0, 0.018, d);
-    float bezelGrain = (hash12(gl_FragCoord.xy * 0.5) - 0.5) * 0.014;
-    vec3 bezelBase = mix(vec3(0.055, 0.062, 0.080), vec3(0.095, 0.106, 0.132), clamp(uv.y, 0.0, 1.0));
-    vec3 bezelCol = (bezelBase + bezelGrain) * mix(0.82, 1.0, bevel);
-
-    // Faint phosphor spill along the inner recessed lip
-    float lipRim = exp(-abs(d - 0.005) * 140.0) * 0.18;
-    bezelCol += vec3(0.32, 0.40, 0.56) * lipRim;
-
-    // Outer recessed chassis edge line
-    float outerEdge = smoothstep(0.036, 0.042, d);
-    bezelCol *= mix(1.0, 0.65, outerEdge);
-
-    // Bottom-right status LED on the bezel
-    vec2 ledPos = vec2(halfBox.x - 0.065, -halfBox.y - 0.026);
-    float ledDist = length(ap - ledPos);
-    vec3 ledTint = u_ledState == 2
-      ? vec3(0.24, 0.96, 0.48)
-      : (u_ledState == 1 ? vec3(0.95, 0.62, 0.18) * 0.55 : vec3(0.95, 0.58, 0.18));
-    float ledCore = smoothstep(0.0065, 0.0025, ledDist);
-    float ledHalo = exp(-ledDist * 75.0) * 0.48;
-    bezelCol += ledTint * (ledCore * 1.15 + ledHalo);
-
-    col = mix(col, bezelCol, smoothstep(-0.003, 0.004, d));
-  }
-
   outColor = vec4(col, 1.0);
 }
 `;

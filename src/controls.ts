@@ -5,6 +5,7 @@ import type {
   IdleMode,
   TransitionStyle,
 } from './ascii/config';
+import { parseWeColor } from './ascii/math';
 import type { AsciiRenderer } from './ascii/renderer';
 import { requireEl } from './dom';
 
@@ -58,7 +59,7 @@ export function bindAsciiControls(
     audioReactivity: requireEl<HTMLElement>('#ctl-audioReactivity-val'),
     mouseSpotlight: requireEl<HTMLElement>('#ctl-mouseSpotlight-val'),
     showAlbumTitle: requireEl<HTMLElement>('#ctl-showAlbumTitle-val'),
-    retroTvOverlay: requireEl<HTMLElement>('#ctl-retroTvOverlay-val'),
+    idleColor: requireEl<HTMLElement>('#ctl-idleColor-val'),
   };
 
   function syncReadouts(): void {
@@ -75,7 +76,7 @@ export function bindAsciiControls(
     readouts.audioReactivity.textContent = current.audioReactivity.toFixed(2);
     readouts.mouseSpotlight.textContent = String(current.mouseSpotlight);
     readouts.showAlbumTitle.textContent = String(current.showAlbumTitle);
-    readouts.retroTvOverlay.textContent = String(current.retroTvOverlay);
+    readouts.idleColor.textContent = current.idleColor.map((v) => v.toFixed(2)).join(' ');
   }
 
   stage.dataset.debug = 'false';
@@ -133,9 +134,9 @@ export function bindAsciiControls(
         patch.showAlbumTitle = albumToggle;
       }
 
-      const tvOverlay = props.retroTvOverlay?.value;
-      if (typeof tvOverlay === 'boolean') {
-        patch.retroTvOverlay = tvOverlay;
+      const parsedIdleColor = parseWeColor(props.idleColor?.value);
+      if (parsedIdleColor) {
+        patch.idleColor = parsedIdleColor;
       }
 
       const debug = props.showDebug?.value;

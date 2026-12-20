@@ -88,8 +88,14 @@
 					{ "label": "CRT Standby Static", "value": "static" }
 				]
 			},
-			"bloom": {
+			"idleColor": {
 				"order": 8,
+				"text": "Idle Color",
+				"type": "color",
+				"value": "0.42 0.72 1"
+			},
+			"bloom": {
+				"order": 9,
 				"text": "Bloom (%)",
 				"type": "slider",
 				"value": 55,
@@ -98,7 +104,7 @@
 				"editable": true
 			},
 			"fisheye": {
-				"order": 9,
+				"order": 10,
 				"text": "Fisheye Curve (%)",
 				"type": "slider",
 				"value": 22,
@@ -107,7 +113,7 @@
 				"editable": true
 			},
 			"vhs": {
-				"order": 10,
+				"order": 11,
 				"text": "VHS Grain & Wave (%)",
 				"type": "slider",
 				"value": 35,
@@ -116,7 +122,7 @@
 				"editable": true
 			},
 			"audioReactivity": {
-				"order": 11,
+				"order": 12,
 				"text": "Audio Reactivity (%)",
 				"type": "slider",
 				"value": 75,
@@ -125,20 +131,14 @@
 				"editable": true
 			},
 			"mouseSpotlight": {
-				"order": 12,
+				"order": 13,
 				"text": "Mouse Spotlight",
 				"type": "bool",
 				"value": true
 			},
 			"showAlbumTitle": {
-				"order": 13,
-				"text": "Show Album Title",
-				"type": "bool",
-				"value": false
-			},
-			"retroTvOverlay": {
 				"order": 14,
-				"text": "Retro TV Overlay (experimental)",
+				"text": "Show Album Title",
 				"type": "bool",
 				"value": false
 			},

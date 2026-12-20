@@ -52,6 +52,7 @@ uniform int u_idleMode;         // 0=off, 1=prompt, 2=torus, 3=scope, 4=static
 uniform float u_idleTime;
 uniform float u_idleAlpha;
 uniform float u_idleCenterX;    // unobstructed horizontal center (0..1)
+uniform vec3 u_idleColor;       // user-picked phosphor tint for idle modes
 
 uniform vec3 u_washA;           // 3 ColorThief ambient phosphor hues
 uniform vec3 u_washB;
@@ -113,20 +114,6 @@ float mouseSpotAt(vec2 px) {
   return exp(-dot(d, d) / (r * r * 0.42)) * clamp(u_mouseActive, 0.0, 1.5);
 }
 
-// Experimental horizontal phosphor streak & blooming scanline underline under cursor.
-float mouseStreakAt(vec2 px) {
-  if (u_mouseActive <= 0.001) return 0.0;
-  float r = mouseRadiusPx();
-  vec2 d = (px - u_mousePx) * vec2(0.42, 1.55);
-  return exp(-dot(d, d) / (r * r * 0.48)) * clamp(u_mouseActive, 0.0, 1.5);
-}
-
-float mouseUnderlineMask(ivec2 inCell) {
-  if (inCell.y == 0) return 1.0;
-  if (inCell.y == 1) return 0.42;
-  return 0.0;
-}
-
 vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
   float breathe = 1.0 + (u_audioMid * 0.36 + u_audioBass * 0.22) * u_audioStrength;
   float effStrength = u_washStrength * breathe;
@@ -154,10 +141,9 @@ vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
   }
 
   float spot = mouseSpotAt(fragPx);
-  float streak = mouseStreakAt(fragPx);
-  if (spot > 0.001 || streak > 0.001) {
+  if (spot > 0.001) {
     vec3 halo = mix(vec3(0.05, 0.08, 0.13), u_washA * 0.14, clamp(u_washStrength, 0.0, 1.0));
-    bgOut = clamp(bgOut + applySat(halo) * (spot * 0.48 + streak * 0.32), 0.0, 1.0);
+    bgOut = clamp(bgOut + applySat(halo) * spot * 0.55, 0.0, 1.0);
   }
   return bgOut;
 }
@@ -180,11 +166,11 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
   ivec2 inCell = px - cell * u_cell;
   vec2 cellCenterPx = (vec2(cell) + 0.5) * vec2(u_cell);
   float spot = mouseSpotAt(cellCenterPx);
-  float streak = mouseStreakAt(cellCenterPx);
-  float underline = mouseUnderlineMask(inCell) * streak;
   float audioBoost = u_audioBass * u_audioStrength;
   float aspect = u_resolution.x / max(1.0, u_resolution.y);
   vec2 gp = cellCenterPx / u_resolution;
+  vec3 idleHi = mix(u_idleColor, vec3(1.0), 0.55);
+  vec3 idleLo = u_idleColor * 0.42;
 
   // Mode 2: 3D ASCII Torus (iconic raymarched SDF donut using active ramp atlas).
   if (u_idleMode == 2) {
@@ -242,13 +228,9 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
       0
     ).a;
 
-    vec3 ink = applySat(mix(vec3(0.20, 0.44, 0.82), vec3(0.84, 0.95, 1.0), lit));
+    vec3 ink = applySat(mix(idleLo, idleHi, lit));
     ink = clamp(ink * (1.0 + spot * 0.35 + audioBoost * 0.2), 0.0, 1.0);
-    vec3 col = mix(baseBg, ink, clamp(cov * (0.45 + 0.55 * lit) * u_idleAlpha, 0.0, 1.0));
-    if (underline > 0.01) {
-      col = mix(col, min(ink * 1.25 + vec3(0.12), vec3(1.0)), clamp(underline * 0.58 * u_idleAlpha, 0.0, 1.0));
-    }
-    return col;
+    return mix(baseBg, ink, clamp(cov * (0.45 + 0.55 * lit) * u_idleAlpha, 0.0, 1.0));
   }
 
   // Mode 3: ASCII Oscilloscope — horizontal dual-trace phosphor carrier wave + graticule.
@@ -292,15 +274,11 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
     ).a;
 
     vec3 ink = signal > 0.01
-      ? applySat(mix(vec3(0.18, 0.44, 0.80), vec3(0.80, 0.96, 1.0), trace1))
-      : applySat(vec3(0.24, 0.34, 0.48));
+      ? applySat(mix(idleLo, idleHi, trace1))
+      : applySat(mix(vec3(0.20, 0.24, 0.32), u_idleColor * 0.48, 0.55));
     ink = clamp(ink * (1.0 + spot * 0.36 + audioBoost * 0.22), 0.0, 1.0);
     float alpha = signal > 0.01 ? (0.38 + 0.62 * signal) : 0.24;
-    vec3 col = mix(baseBg, ink, clamp(cov * alpha * u_idleAlpha, 0.0, 1.0));
-    if (underline > 0.01 && signal > 0.05) {
-      col = mix(col, min(ink * 1.25 + vec3(0.12), vec3(1.0)), clamp(underline * 0.6 * u_idleAlpha, 0.0, 1.0));
-    }
-    return col;
+    return mix(baseBg, ink, clamp(cov * alpha * u_idleAlpha, 0.0, 1.0));
   }
 
   // Mode 4: CRT Standby Static — moody low-contrast ASCII snow + gentle interference bar.
@@ -317,7 +295,9 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
     ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
     0
   ).a;
-  vec3 snowInk = applySat(mix(vec3(0.22, 0.27, 0.36), vec3(0.56, 0.66, 0.82), bar + spot * 0.45));
+  vec3 snowBase = mix(vec3(0.22, 0.25, 0.32), u_idleColor * 0.52, 0.38);
+  vec3 snowPeak = mix(vec3(0.48, 0.54, 0.64), idleHi, 0.52);
+  vec3 snowInk = applySat(mix(snowBase, snowPeak, bar + spot * 0.45));
   float snowAlpha = (0.14 + 0.20 * grainVal + bar * 0.12 + spot * 0.18) * u_idleAlpha;
   return mix(baseBg, snowInk, clamp(cov * snowAlpha, 0.0, 1.0));
 }
@@ -418,17 +398,7 @@ vec4 evalCover(
     ink = mix(ink, applySat(vec3(0.75, 0.94, 1.0)), flashTint * 0.55);
   }
 
-  float finalCov = coverage;
-  float streak = mouseStreakAt(cellCenterPx);
-  float underlineMask = mouseUnderlineMask(inCell);
-  if (streak > 0.01 && underlineMask > 0.0 && l > 0.03) {
-    float uAlpha = underlineMask * streak * smoothstep(0.03, 0.25, l) * 0.72;
-    vec3 uCol = mix(ink, vec3(0.84, 0.94, 1.0), 0.35);
-    ink = mix(uCol, ink, coverage);
-    finalCov = max(coverage, uAlpha);
-  }
-
-  return vec4(ink, finalCov * alphaScale);
+  return vec4(ink, coverage * alphaScale);
 }
 
 vec4 evalBeamSample(

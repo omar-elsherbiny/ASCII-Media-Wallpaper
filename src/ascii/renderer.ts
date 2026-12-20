@@ -93,7 +93,7 @@ const ASCII_UNIFORMS = [
   'u_cell', 'u_glyphCount', 'u_contrast', 'u_blackFloor', 'u_sharpen',
   'u_chromaWeight', 'u_saturation',
   'u_transMode', 'u_transProgress', 'u_transKind', 'u_transSeed',
-  'u_idleMode', 'u_idleTime', 'u_idleAlpha', 'u_idleCenterX',
+  'u_idleMode', 'u_idleTime', 'u_idleAlpha', 'u_idleCenterX', 'u_idleColor',
   'u_washA', 'u_washB', 'u_washC', 'u_washStrength', 'u_bg',
   'u_audioBass', 'u_audioMid', 'u_audioTreble', 'u_audioBeat', 'u_audioStrength', 'u_audioTime',
   'u_mousePx', 'u_mouseActive',
@@ -104,7 +104,7 @@ const BLOOM_UNIFORMS = ['u_tex', 'u_hud', 'u_outSize', 'u_dir', 'u_extract'] as 
 const COMP_UNIFORMS = [
   'u_ascii', 'u_hud', 'u_bloom', 'u_resolution', 'u_time', 'u_bloomStrength',
   'u_fisheye', 'u_vhs', 'u_bg', 'u_audioBass', 'u_audioEnergy',
-  'u_audioBeat', 'u_audioStrength', 'u_mouse', 'u_tvOverlay', 'u_ledState',
+  'u_audioBeat', 'u_audioStrength', 'u_mouse',
 ] as const;
 
 interface ProgramBundle<K extends string> {
@@ -580,6 +580,7 @@ export function createAsciiRenderer(
         hudDimAlpha: computeHudDimAlpha(currentCoverAlpha),
         idleMode: settings.idleMode,
         idleAlpha,
+        idleColor: settings.idleColor,
         promptCursorOn: cursorOn,
         clock24: formatClock24(new Date()),
         rightReservePx: rightReserve,
@@ -678,6 +679,7 @@ export function createAsciiRenderer(
     gl.uniform1f(u.u_idleAlpha, idleAlpha);
     const idleCenterX = Math.max(0.25, ((w - rightReserve) * 0.5) / Math.max(1, w));
     gl.uniform1f(u.u_idleCenterX, idleCenterX);
+    gl.uniform3f(u.u_idleColor, ...settings.idleColor);
 
     gl.uniform3f(u.u_washA, ...currentWash[0]);
     gl.uniform3f(u.u_washB, ...currentWash[1]);
@@ -766,8 +768,6 @@ export function createAsciiRenderer(
       (mouseFrame.x * 2 - 1) * spotScale,
       ((1 - mouseFrame.y) * 2 - 1) * spotScale
     );
-    gl.uniform1f(u.u_tvOverlay, settings.retroTvOverlay ? 1.0 : 0.0);
-    gl.uniform1i(u.u_ledState, image ? (paused ? 1 : 2) : 0);
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
@@ -1134,7 +1134,7 @@ export function createAsciiRenderer(
         (patch.audioReactivity !== undefined && patch.audioReactivity !== settings.audioReactivity) ||
         (patch.mouseSpotlight !== undefined && patch.mouseSpotlight !== settings.mouseSpotlight) ||
         (patch.showAlbumTitle !== undefined && patch.showAlbumTitle !== settings.showAlbumTitle) ||
-        (patch.retroTvOverlay !== undefined && patch.retroTvOverlay !== settings.retroTvOverlay);
+        patch.idleColor !== undefined;
       const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
 
       Object.assign(settings, patch);

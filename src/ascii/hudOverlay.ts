@@ -25,6 +25,7 @@ export interface HudPaintOptions {
   hudDimAlpha: number;
   idleMode: IdleMode;
   idleAlpha: number;
+  idleColor: Rgb01;
   promptCursorOn: boolean;
   clock24: string;
   rightReservePx: number;
@@ -120,11 +121,18 @@ export function createHudOverlay(): HudOverlay {
     const y1 = Math.round(height / 2 - lineH * 0.5);
     const y2 = y1 + lineH;
 
-    const phosphorCool = applySaturation([0.62, 0.84, 1.0], opts.saturation);
-    const treeColor = toCssRgb(applySaturation([0.46, 0.62, 0.84], opts.saturation), 0.78 * alpha);
+    const idleBase = applySaturation(opts.idleColor, opts.saturation);
+    const treeColor = toCssRgb([idleBase[0] * 0.72, idleBase[1] * 0.72, idleBase[2] * 0.72], 0.82 * alpha);
     const hostColor = `rgba(226, 234, 248, ${0.88 * alpha})`;
     const mutedColor = `rgba(176, 190, 214, ${0.56 * alpha})`;
-    const accentColor = toCssRgb(phosphorCool, 0.94 * alpha);
+    const accentColor = toCssRgb(
+      [
+        Math.min(1, idleBase[0] * 0.85 + 0.15),
+        Math.min(1, idleBase[1] * 0.85 + 0.15),
+        Math.min(1, idleBase[2] * 0.85 + 0.15),
+      ],
+      0.95 * alpha
+    );
 
     // Crisp vector box-drawing bracket (╭─ / ╰─) immune to fallback font width quirks
     const stemX = Math.round(startX + charW * 0.45) + 0.5;
@@ -180,14 +188,14 @@ export function createHudOverlay(): HudOverlay {
 
     const mainPx = Math.round(13 * dpr);
     const subPx = Math.round(10 * dpr);
-    const label = '[ NO SIGNAL // CH-03 ]';
-    const subLabel = `STANDBY · ${opts.clock24}`;
+    const label = 'NO SIGNAL';
+    const subLabel = opts.clock24;
 
     ctx.font = `${mainPx}px ${FONT_STACK}`;
     const mainW = ctx.measureText(label).width;
     const dotSize = Math.round(5 * dpr);
     const dotGap = Math.round(10 * dpr);
-    const padX = Math.round(22 * dpr);
+    const padX = Math.round(24 * dpr);
     const padY = Math.round(14 * dpr);
     const boxW = Math.round(mainW + dotSize + dotGap + padX * 2);
     const boxH = Math.round(mainPx + subPx + Math.round(10 * dpr) + padY * 2);
@@ -196,19 +204,18 @@ export function createHudOverlay(): HudOverlay {
     const boxX = Math.round((usableW - boxW) / 2);
     const boxY = Math.round((height - boxH) / 2);
 
-    const coolRgb = applySaturation([0.66, 0.84, 1.0], opts.saturation);
-    const amberRgb = applySaturation([0.96, 0.64, 0.28], opts.saturation);
+    const idleBase = applySaturation(opts.idleColor, opts.saturation);
 
     // Subtle dark-glass terminal panel behind badge so snow never muddies text
     ctx.fillStyle = `rgba(6, 8, 13, ${0.78 * alpha})`;
     ctx.fillRect(boxX, boxY, boxW, boxH);
-    ctx.strokeStyle = toCssRgb(coolRgb, 0.36 * alpha);
+    ctx.strokeStyle = toCssRgb(idleBase, 0.42 * alpha);
     ctx.lineWidth = Math.max(1, Math.round(1 * dpr));
     ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1);
 
     const rowY = boxY + padY + Math.round(mainPx * 0.52);
     const rowStartX = boxX + padX;
-    ctx.fillStyle = toCssRgb(amberRgb, (opts.promptCursorOn ? 0.95 : 0.28) * alpha);
+    ctx.fillStyle = toCssRgb(idleBase, (opts.promptCursorOn ? 0.95 : 0.25) * alpha);
     ctx.beginPath();
     ctx.arc(rowStartX + dotSize / 2, rowY, dotSize / 2, 0, Math.PI * 2);
     ctx.fill();
@@ -295,6 +302,7 @@ export function createHudOverlay(): HudOverlay {
         opts.promptCursorOn ? '1' : '0',
         opts.saturation.toFixed(2),
         opts.idleAlpha.toFixed(2),
+        opts.idleColor.map((v) => Math.round(v * 255)).join(','),
       ].join('|');
     } else {
       nextKey = `${width}|${height}|empty`;
