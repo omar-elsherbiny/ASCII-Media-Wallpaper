@@ -19,12 +19,11 @@ const RAMP_STYLES: readonly AsciiRampStyle[] = [
 const TRANSITION_STYLES: readonly TransitionStyle[] = [
   'none',
   'scanline',
-  'decode',
   'beam',
   'signal',
 ];
 const IDLE_MODES: readonly IdleMode[] = ['off', 'prompt', 'matrix', 'waves'];
-const CAPTION_STYLES: readonly CaptionStyle[] = ['off', 'text', 'swatches', 'bar'];
+const CAPTION_STYLES: readonly CaptionStyle[] = ['off', 'text', 'swatches', 'bar', 'eqbar'];
 
 const PCT_SLIDERS = [
   ['ambientWash', 150],
@@ -33,7 +32,6 @@ const PCT_SLIDERS = [
   ['fisheye', 100],
   ['vhs', 100],
   ['audioReactivity', 150],
-  ['mouseReactivity', 150],
 ] as const;
 
 /**
@@ -58,8 +56,7 @@ export function bindAsciiControls(
     fisheye: requireEl<HTMLElement>('#ctl-fisheye-val'),
     vhs: requireEl<HTMLElement>('#ctl-vhs-val'),
     audioReactivity: requireEl<HTMLElement>('#ctl-audioReactivity-val'),
-    showEqualizer: requireEl<HTMLElement>('#ctl-showEqualizer-val'),
-    mouseReactivity: requireEl<HTMLElement>('#ctl-mouseReactivity-val'),
+    mouseSpotlight: requireEl<HTMLElement>('#ctl-mouseSpotlight-val'),
   };
 
   function syncReadouts(): void {
@@ -74,8 +71,7 @@ export function bindAsciiControls(
     readouts.fisheye.textContent = current.fisheye.toFixed(2);
     readouts.vhs.textContent = current.vhs.toFixed(2);
     readouts.audioReactivity.textContent = current.audioReactivity.toFixed(2);
-    readouts.showEqualizer.textContent = String(current.showEqualizer);
-    readouts.mouseReactivity.textContent = current.mouseReactivity.toFixed(2);
+    readouts.mouseSpotlight.textContent = String(current.mouseSpotlight);
   }
 
   stage.dataset.debug = 'false';
@@ -123,9 +119,9 @@ export function bindAsciiControls(
         patch.captionStyle = caption as CaptionStyle;
       }
 
-      const equalizer = props.showEqualizer?.value;
-      if (typeof equalizer === 'boolean') {
-        patch.showEqualizer = equalizer;
+      const spotlight = props.mouseSpotlight?.value;
+      if (typeof spotlight === 'boolean') {
+        patch.mouseSpotlight = spotlight;
       }
 
       const debug = props.showDebug?.value;

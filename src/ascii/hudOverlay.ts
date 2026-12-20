@@ -27,9 +27,7 @@ export interface HudPaintOptions {
   promptCursorOn: boolean;
   clock24: string;
   rightReservePx: number;
-  showEqualizer: boolean;
-  audioBars: readonly number[];
-  audioActive: boolean;
+  miniEq: readonly [number, number, number, number];
 }
 
 function applySaturation([r, g, b]: Rgb01, saturation: number): Rgb01 {
@@ -90,51 +88,6 @@ export function createHudOverlay(): HudOverlay {
   const ctx: CanvasRenderingContext2D = ctxOrNull;
 
   let lastKey = '';
-
-  function paintEqualizerStrip(
-    startX: number,
-    widthPx: number,
-    bottomY: number,
-    dpr: number,
-    bars: readonly number[],
-    baseRgb: Rgb01,
-    peakRgb: Rgb01,
-    alpha: number
-  ): void {
-    const colGap = Math.max(1, Math.round(2 * dpr));
-    const minColW = Math.max(4, Math.round(8 * dpr));
-    const cols = Math.max(8, Math.min(bars.length || 32, Math.floor((widthPx + colGap) / (minColW + colGap))));
-    const colW = Math.max(2, Math.floor((widthPx - (cols - 1) * colGap) / cols));
-    const totalW = cols * colW + (cols - 1) * colGap;
-    const x0 = Math.round(startX + (widthPx - totalW) / 2);
-
-    const segH = Math.max(2, Math.round(2 * dpr));
-    const segGap = Math.max(1, Math.round(1.5 * dpr));
-    const maxSegs = 5;
-
-    for (let c = 0; c < cols; c++) {
-      const bIdx = Math.min(bars.length - 1, Math.floor((c / cols) * bars.length));
-      const v = bars.length > 0 ? Math.min(1, Math.max(0, bars[bIdx])) : 0;
-      const litSegs = Math.round(v * maxSegs);
-      const cx = x0 + c * (colW + colGap);
-
-      // Subtle resting baseline tick when silent so the toggle clearly reads as on
-      ctx.fillStyle = toCssRgb(baseRgb, 0.2 * alpha);
-      ctx.fillRect(cx, Math.round(bottomY - segH), colW, segH);
-
-      for (let s = 0; s < litSegs; s++) {
-        const t = maxSegs > 1 ? s / (maxSegs - 1) : 1;
-        const mixRgb: Rgb01 = [
-          baseRgb[0] + (peakRgb[0] - baseRgb[0]) * t,
-          baseRgb[1] + (peakRgb[1] - baseRgb[1]) * t,
-          baseRgb[2] + (peakRgb[2] - baseRgb[2]) * t,
-        ];
-        const sy = Math.round(bottomY - segH - s * (segH + segGap));
-        ctx.fillStyle = toCssRgb(mixRgb, (0.48 + 0.48 * t) * alpha);
-        ctx.fillRect(cx, sy, colW, segH);
-      }
-    }
-  }
 
   function paintIdlePrompt(
     width: number,
@@ -212,13 +165,6 @@ export function createHudOverlay(): HudOverlay {
       ctx.fillStyle = accentColor;
       ctx.fillRect(Math.round(x2), Math.round(y2 - curH / 2), curW, curH);
     }
-
-    if (opts.showEqualizer && opts.audioActive) {
-      const eqW = Math.min(Math.round(280 * dpr), Math.round(usableW - 40 * dpr));
-      const eqX = Math.round((usableW - eqW) / 2);
-      const baseCool = applySaturation([0.24, 0.44, 0.78], opts.saturation);
-      paintEqualizerStrip(eqX, eqW, y2 + Math.round(32 * dpr), dpr, opts.audioBars, baseCool, phosphorCool, alpha);
-    }
   }
 
   function paint(
@@ -236,15 +182,15 @@ export function createHudOverlay(): HudOverlay {
     }
 
     const showTrackHud = hud.hasImage && opts.captionStyle !== 'off' && rect !== null;
-    const showCoverEq = hud.hasImage && opts.showEqualizer && rect !== null;
+    const isBarMode =
+      showTrackHud && (opts.captionStyle === 'bar' || opts.captionStyle === 'eqbar');
+    const showMiniEq = showTrackHud && opts.captionStyle === 'eqbar';
     const showPromptIdle =
       !hud.hasImage && opts.idleMode === 'prompt' && opts.idleAlpha > 0.01;
-    const showIdleEq = showPromptIdle && opts.showEqualizer && opts.audioActive;
 
-    const eqKey =
-      showCoverEq || showIdleEq
-        ? opts.audioBars.map((v) => Math.round(v * 10)).join(',')
-        : '';
+    const eqKey = showMiniEq
+      ? opts.miniEq.map((v) => Math.round(v * 10)).join(',')
+      : '';
 
     const swatchKey =
       showTrackHud && opts.captionStyle === 'swatches'
@@ -254,16 +200,13 @@ export function createHudOverlay(): HudOverlay {
             .join(';')
         : '';
 
-    const textBar =
-      showTrackHud && opts.captionStyle === 'bar'
-        ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS)
-        : null;
+    const textBar = isBarMode ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS) : null;
     const typed = showTrackHud
       ? sliceTypewriter(hud.title, hud.artist, opts.captionReveal)
       : null;
 
     let nextKey: string;
-    if ((showTrackHud || showCoverEq) && rect) {
+    if (showTrackHud && rect && typed) {
       nextKey = [
         'hud',
         width,
@@ -272,12 +215,12 @@ export function createHudOverlay(): HudOverlay {
         `${rect.x},${rect.y},${rect.width},${rect.height}`,
         hud.playing ? '1' : '0',
         opts.hudDimAlpha.toFixed(2),
-        typed ? `${typed.titleShown}|${typed.artistShown}|${typed.showCursor ? 1 : 0}` : 'nocap',
+        `${typed.titleShown}|${typed.artistShown}|${typed.showCursor ? 1 : 0}`,
         textBar ? `${textBar.filled.length}|${hud.clockText}` : `${hud.progressPct}|${hud.clockText}`,
         opts.captionStyle,
         opts.saturation.toFixed(2),
         swatchKey,
-        showCoverEq ? `eq:${eqKey}` : '',
+        eqKey,
       ].join('|');
     } else if (showPromptIdle) {
       nextKey = [
@@ -290,7 +233,6 @@ export function createHudOverlay(): HudOverlay {
         opts.promptCursorOn ? '1' : '0',
         opts.saturation.toFixed(2),
         opts.idleAlpha.toFixed(2),
-        showIdleEq ? `eq:${eqKey}` : '',
       ].join('|');
     } else {
       nextKey = `${width}|${height}|empty`;
@@ -306,26 +248,10 @@ export function createHudOverlay(): HudOverlay {
       return true;
     }
 
-    if (!rect || (!showTrackHud && !showCoverEq)) return true;
+    if (!showTrackHud || !rect || !typed) return true;
 
     const dimAlpha = Math.min(1, Math.max(0.2, opts.hudDimAlpha));
     const accent = applySaturation(hud.accent, opts.saturation);
-
-    if (showCoverEq) {
-      const eqBottomY =
-        showTrackHud
-          ? rect.y + rect.height + Math.round(40 * dpr)
-          : rect.y + rect.height + Math.round(24 * dpr);
-      const peakRgb: Rgb01 = [
-        Math.min(1, accent[0] * 1.25 + 0.14),
-        Math.min(1, accent[1] * 1.25 + 0.14),
-        Math.min(1, accent[2] * 1.25 + 0.14),
-      ];
-      paintEqualizerStrip(rect.x, rect.width, eqBottomY, dpr, opts.audioBars, accent, peakRgb, dimAlpha);
-    }
-
-    if (!showTrackHud || !typed) return true;
-
     const dotFade = Math.min(1, Math.max(0, (dimAlpha - 0.52) / (1.0 - 0.52)));
     const fontPx = Math.round(11 * dpr);
     ctx.font = `${fontPx}px ${FONT_STACK}`;
@@ -344,7 +270,8 @@ export function createHudOverlay(): HudOverlay {
       const fullText = `${bracketOpen}${textBar.filled}${textBar.empty}${bracketClose}${clockSuffix}`;
       const totalW = ctx.measureText(fullText).width;
 
-      let cursorX = rightX - totalW;
+      const barStartX = rightX - totalW;
+      let cursorX = barStartX;
       ctx.textAlign = 'left';
 
       ctx.fillStyle = `rgba(182, 190, 210, ${0.52 * dimAlpha})`;
@@ -369,6 +296,25 @@ export function createHudOverlay(): HudOverlay {
       ctx.fillText(clockSuffix, cursorX, y);
 
       rightReserve = totalW + Math.round(14 * dpr);
+
+      if (showMiniEq) {
+        const barW = Math.max(2, Math.round(2.5 * dpr));
+        const barGap = Math.max(1.5, Math.round(2 * dpr));
+        const eqTotalW = 4 * barW + 3 * barGap;
+        const eqX = Math.round(barStartX - Math.round(10 * dpr) - eqTotalW);
+        if (eqX > leftX + 80 * dpr) {
+          const maxH = Math.max(6, Math.round(fontPx * 0.95));
+          const minH = Math.max(2, Math.round(2 * dpr));
+          const baseY = Math.round(y + maxH * 0.42);
+          for (let i = 0; i < 4; i++) {
+            const v = Math.min(1, Math.max(0, opts.miniEq[i]));
+            const h = Math.max(minH, Math.round(minH + v * (maxH - minH)));
+            ctx.fillStyle = toCssRgb(accent, (0.42 + 0.54 * v) * dimAlpha);
+            ctx.fillRect(Math.round(eqX + i * (barW + barGap)), baseY - h, barW, h);
+          }
+          rightReserve += eqTotalW + Math.round(12 * dpr);
+        }
+      }
     } else {
       const timeStr = `${hud.progressPct} · ${hud.clockText}`;
       const timeW = ctx.measureText(timeStr).width;

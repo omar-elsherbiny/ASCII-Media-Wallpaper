@@ -1,4 +1,4 @@
-import { clearTrackState, MediaState, PlaybackState } from './state';
+import { clearTrackState, MediaState, PlaybackState, resetTimeline } from './state';
 import type {
   WallpaperMediaPlaybackEvent,
   WallpaperMediaPropertiesEvent,
@@ -45,7 +45,12 @@ export function registerMediaListeners(
 
   function onProperties(event: WallpaperMediaPropertiesEvent): void {
     if (!event) return;
-    state.properties.title = asString(event.title);
+    const prevTitle = state.properties.title;
+    const nextTitle = asString(event.title);
+    if (prevTitle && nextTitle !== prevTitle) {
+      resetTimeline(state);
+    }
+    state.properties.title = nextTitle;
     state.properties.artist = asString(event.artist);
     state.properties.subTitle = asString(event.subTitle);
     state.properties.albumTitle = asString(event.albumTitle);
@@ -60,11 +65,20 @@ export function registerMediaListeners(
     const raw = typeof event?.state === 'number' ? event.state : null;
     const next = mapPlaybackState(raw ?? undefined);
     const prev = state.playback.state;
+    const now = performance.now();
 
-    // Never overwrite raw timeline.position on pause so multi-pause drift cannot accumulate.
-    // On resume, re-anchor the clock to start counting smoothly from the true OS position.
+    // Never overwrite raw timeline.position on normal pause so multi-pause drift cannot accumulate.
+    // On resume, re-anchor the clock and give a fresh 1.5s grace window before audio-silence freeze.
     if (prev !== 'playing' && next === 'playing') {
-      state.timeline.updatedAt = performance.now();
+      state.timeline.updatedAt = now;
+      state.timeline.lastAudioAt = now;
+      state.timeline.stalled = false;
+      state.timeline.audioStalled = false;
+    } else if (prev === 'playing' && next !== 'playing') {
+      if (state.timeline.audioStalled) {
+        state.timeline.position = state.timeline.frozenPosition;
+      }
+      state.timeline.audioStalled = false;
     }
 
     state.playback.rawState = raw;
@@ -100,14 +114,34 @@ export function registerMediaListeners(
 
   function onTimeline(event: WallpaperMediaTimelineEvent): void {
     if (!event) return;
+    const now = performance.now();
+    const prevPos = state.timeline.position;
+    const prevDur = state.timeline.duration;
+    const prevAt = state.timeline.updatedAt;
+
     const duration = Number(event.duration);
     const position = Number(event.position);
-    state.timeline.duration = Number.isFinite(duration) && duration > 0 ? duration : 0;
-    state.timeline.position = Number.isFinite(position) && position >= 0 ? position : 0;
-    state.timeline.updatedAt = performance.now();
+    const nextDur = Number.isFinite(duration) && duration > 0 ? duration : 0;
+    const nextPos = Number.isFinite(position) && position >= 0 ? position : 0;
+
+    const repeatedSame =
+      state.playback.state === 'playing' &&
+      prevDur > 0 &&
+      nextDur === prevDur &&
+      Math.abs(nextPos - prevPos) < 0.05 &&
+      prevAt > 0 &&
+      now - prevAt > 250;
+
+    state.timeline.duration = nextDur;
+    state.timeline.position = nextPos;
+    state.timeline.updatedAt = now;
+    state.timeline.stalled = repeatedSame;
+    state.timeline.audioStalled = false;
+    state.timeline.frozenPosition = nextPos;
+    state.timeline.lastAudioAt = now;
     pushDebugEvent(
       state,
-      `time=${state.timeline.position.toFixed(1)}/${state.timeline.duration.toFixed(1)}`
+      `time=${state.timeline.position.toFixed(1)}/${state.timeline.duration.toFixed(1)}${repeatedSame ? ' [stall]' : ''}`
     );
     onChange();
   }

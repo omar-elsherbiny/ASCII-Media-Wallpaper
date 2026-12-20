@@ -8,6 +8,7 @@ import {
   MediaState,
   rgbToHex,
   safeColor,
+  syncTimelineAudio,
 } from './state';
 
 const HUD_TICK_MIN_MS = 240; // ~4 Hz for smooth in-universe t XX.XX% without excess repaints
@@ -216,7 +217,8 @@ export function createUI(): UI {
 
     if (rafId !== null) return;
 
-    const tick = (now: number): void => {
+    const tick = (): void => {
+      const now = performance.now();
       if (activeState && now - lastHudSyncMs >= HUD_TICK_MIN_MS) {
         lastHudSyncMs = now;
         pushTimeline(activeState, now);
@@ -293,6 +295,21 @@ export function createUI(): UI {
 
   return {
     render,
-    onAudio: (bins) => ascii.setAudioSamples(bins),
+    onAudio: (bins) => {
+      if (activeState) {
+        let hasSignal = false;
+        for (let i = 0; i < bins.length && i < 128; i++) {
+          if (Number(bins[i]) > 0.005) {
+            hasSignal = true;
+            break;
+          }
+        }
+        const now = performance.now();
+        if (syncTimelineAudio(activeState, hasSignal, now)) {
+          pushTimeline(activeState, now);
+        }
+      }
+      ascii.setAudioSamples(bins);
+    },
   };
 }

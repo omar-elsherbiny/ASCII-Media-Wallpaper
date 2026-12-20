@@ -72,7 +72,6 @@ const DEFAULT_ACCENT: Rgb01 = [0.42, 0.56, 0.85];
 const TRANS_MODE_ID: Record<TransitionStyle, number> = {
   none: 0,
   scanline: 1,
-  decode: 2,
   beam: 3,
   signal: 4,
 };
@@ -96,7 +95,7 @@ const ASCII_UNIFORMS = [
   'u_idleMode', 'u_idleTime', 'u_idleAlpha',
   'u_washA', 'u_washB', 'u_washC', 'u_washStrength', 'u_bg',
   'u_audioBass', 'u_audioMid', 'u_audioTreble', 'u_audioBeat', 'u_audioStrength', 'u_audioTime',
-  'u_mousePx', 'u_mouseActive', 'u_mouseSpeed',
+  'u_mousePx', 'u_mouseActive',
 ] as const;
 
 const BLOOM_UNIFORMS = ['u_tex', 'u_hud', 'u_outSize', 'u_dir', 'u_extract'] as const;
@@ -494,15 +493,8 @@ export function createAsciiRenderer(
     sizeTarget(gl, res.fboBloomB, bw, bh);
 
     const rightReserve = debugOpen ? Math.round(DOCK_RESERVED_CSS_PX * ratio) : 0;
-    const baseCap =
-      settings.captionStyle !== 'off'
-        ? settings.showEqualizer
-          ? 56
-          : CAPTION_RESERVED_CSS_PX
-        : settings.showEqualizer
-          ? 28
-          : 0;
-    const captionReserve = Math.round(baseCap * ratio);
+    const captionReserve =
+      settings.captionStyle !== 'off' ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
 
     const prevRect =
       hasPrev && prevW > 0 && prevH > 0
@@ -589,9 +581,12 @@ export function createAsciiRenderer(
         promptCursorOn: cursorOn,
         clock24: formatClock24(new Date()),
         rightReservePx: rightReserve,
-        showEqualizer: settings.showEqualizer,
-        audioBars: audioFrame.bars,
-        audioActive: audioFrame.active,
+        miniEq: [
+          audioFrame.bass,
+          audioFrame.mid,
+          Math.min(1, 0.5 * (audioFrame.mid + audioFrame.treble)),
+          audioFrame.treble,
+        ],
       }
     );
     if (repainted || hudTexDirty) {
@@ -685,7 +680,7 @@ export function createAsciiRenderer(
     gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
 
     const effAudio = settings.audioReactivity;
-    const effMouse = mouseFrame.active * settings.mouseReactivity;
+    const effMouse = settings.mouseSpotlight ? mouseFrame.active * 0.75 : 0;
     gl.uniform1f(u.u_audioBass, audioFrame.bass);
     gl.uniform1f(u.u_audioMid, audioFrame.mid);
     gl.uniform1f(u.u_audioTreble, audioFrame.treble);
@@ -694,7 +689,6 @@ export function createAsciiRenderer(
     gl.uniform1f(u.u_audioTime, audioTimeSec);
     gl.uniform2f(u.u_mousePx, mouseFrame.x * w, (1 - mouseFrame.y) * h);
     gl.uniform1f(u.u_mouseActive, effMouse);
-    gl.uniform1f(u.u_mouseSpeed, mouseFrame.speed);
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     sceneDirty = false;
@@ -760,10 +754,11 @@ export function createAsciiRenderer(
     gl.uniform1f(u.u_audioEnergy, audioFrame.energy);
     gl.uniform1f(u.u_audioBeat, audioFrame.beat);
     gl.uniform1f(u.u_audioStrength, settings.audioReactivity);
+    const spotScale = settings.mouseSpotlight ? mouseFrame.active * 0.75 : 0;
     gl.uniform2f(
       u.u_mouse,
-      (mouseFrame.x * 2 - 1) * mouseFrame.active * settings.mouseReactivity,
-      ((1 - mouseFrame.y) * 2 - 1) * mouseFrame.active * settings.mouseReactivity
+      (mouseFrame.x * 2 - 1) * spotScale,
+      ((1 - mouseFrame.y) * 2 - 1) * spotScale
     );
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
@@ -822,7 +817,7 @@ export function createAsciiRenderer(
     }
 
     const liveAudio = audioFrame.active && settings.audioReactivity > 0;
-    const liveMouse = mouseFrame.active > 0 && settings.mouseReactivity > 0;
+    const liveMouse = mouseFrame.active > 0 && settings.mouseSpotlight;
     if (liveAudio) {
       audioTimeSec = (audioTimeSec + dtSec) % 3600;
     }
@@ -894,11 +889,11 @@ export function createAsciiRenderer(
     if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning) return true;
     if (
       (audioFrame.active || audioWakePending) &&
-      (settings.audioReactivity > 0 || settings.showEqualizer)
+      (settings.audioReactivity > 0 || settings.captionStyle === 'eqbar')
     ) {
       return true;
     }
-    if ((mouseFrame.active > 0 || mouseWakePending) && settings.mouseReactivity > 0) {
+    if ((mouseFrame.active > 0 || mouseWakePending) && settings.mouseSpotlight) {
       return true;
     }
     if (Boolean(image) && playing && settings.vhs > 0) return true;
@@ -909,8 +904,8 @@ export function createAsciiRenderer(
   function getMinFrameGapMs(): number {
     const liveAudio =
       (audioFrame.active || audioWakePending) &&
-      (settings.audioReactivity > 0 || settings.showEqualizer);
-    const liveMouse = (mouseFrame.active > 0 || mouseWakePending) && settings.mouseReactivity > 0;
+      (settings.audioReactivity > 0 || settings.captionStyle === 'eqbar');
+    const liveMouse = (mouseFrame.active > 0 || mouseWakePending) && settings.mouseSpotlight;
     if (
       transActive ||
       captionTypeActive ||
@@ -997,7 +992,7 @@ export function createAsciiRenderer(
   });
 
   bindMouseListeners(mouseTracker, () => {
-    if (settings.mouseReactivity <= 0) return;
+    if (!settings.mouseSpotlight) return;
     mouseWakePending = true;
     sceneDirty = true;
     scheduleDraw();
@@ -1084,7 +1079,7 @@ export function createAsciiRenderer(
     },
 
     setAudioSamples(bins) {
-      if (settings.audioReactivity <= 0 && !settings.showEqualizer) return;
+      if (settings.audioReactivity <= 0 && settings.captionStyle !== 'eqbar') return;
       audioAnalyzer.ingest(bins);
       let hasEnergy = false;
       for (let i = 0; i < bins.length && i < 128; i++) {
@@ -1128,9 +1123,8 @@ export function createAsciiRenderer(
         (patch.idleMode !== undefined && patch.idleMode !== settings.idleMode) ||
         (patch.captionStyle !== undefined && patch.captionStyle !== settings.captionStyle) ||
         (patch.ambientWash !== undefined && patch.ambientWash !== settings.ambientWash) ||
-        (patch.showEqualizer !== undefined && patch.showEqualizer !== settings.showEqualizer) ||
         (patch.audioReactivity !== undefined && patch.audioReactivity !== settings.audioReactivity) ||
-        (patch.mouseReactivity !== undefined && patch.mouseReactivity !== settings.mouseReactivity);
+        (patch.mouseSpotlight !== undefined && patch.mouseSpotlight !== settings.mouseSpotlight);
       const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
 
       Object.assign(settings, patch);

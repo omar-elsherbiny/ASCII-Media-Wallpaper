@@ -32,11 +32,16 @@ export interface MediaState {
     textColor: string;
     highContrastColor: string;
   };
-  // wallpaperRegisterMediaTimelineListener (+ local updatedAt clock for smooth ticks)
+  // wallpaperRegisterMediaTimelineListener (+ local updatedAt clock & anti-wander tracking)
   timeline: {
     position: number;
     duration: number;
     updatedAt: number;
+    stalled: boolean;
+    audioStalled: boolean;
+    frozenPosition: number;
+    lastAudioAt: number;
+    audioConnected: boolean;
   };
   // Computed locally in our own browser code (not sent by Wallpaper Engine)
   local: {
@@ -85,6 +90,11 @@ export function createInitialState(): MediaState {
       position: 0,
       duration: 0,
       updatedAt: 0,
+      stalled: false,
+      audioStalled: false,
+      frozenPosition: 0,
+      lastAudioAt: 0,
+      audioConnected: false,
     },
     local: {
       naturalWidth: 0,
@@ -94,6 +104,15 @@ export function createInitialState(): MediaState {
     },
     debugEvents: [],
   };
+}
+
+export function resetTimeline(state: MediaState): void {
+  state.timeline.position = 0;
+  state.timeline.duration = 0;
+  state.timeline.updatedAt = 0;
+  state.timeline.stalled = false;
+  state.timeline.audioStalled = false;
+  state.timeline.frozenPosition = 0;
 }
 
 /** Wipe track-specific fields when playback ends so stale covers never linger. */
@@ -113,9 +132,7 @@ export function clearTrackState(state: MediaState): void {
   state.thumbnail.textColor = '';
   state.thumbnail.highContrastColor = '';
 
-  state.timeline.position = 0;
-  state.timeline.duration = 0;
-  state.timeline.updatedAt = 0;
+  resetTimeline(state);
 
   state.local.naturalWidth = 0;
   state.local.naturalHeight = 0;
@@ -145,11 +162,59 @@ export function formatTime(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+const AUDIO_STALL_MS = 1500;
+
+/**
+ * Freeze clock extrapolation after 1.5 s of continuous audio silence while playing,
+ * and re-anchor cleanly when audio resumes so buffering never causes clock wander.
+ */
+export function syncTimelineAudio(
+  state: MediaState,
+  hasAudio: boolean,
+  now: number
+): boolean {
+  const tl = state.timeline;
+  tl.audioConnected = true;
+
+  if (hasAudio) {
+    const wasStalled = tl.audioStalled;
+    if (wasStalled) {
+      tl.position = Math.min(tl.duration, Math.max(0, tl.frozenPosition));
+      tl.updatedAt = now;
+      tl.audioStalled = false;
+    }
+    tl.lastAudioAt = now;
+    return wasStalled;
+  }
+
+  if (state.playback.state !== 'playing' || tl.duration <= 0 || tl.stalled) {
+    return false;
+  }
+  if (!tl.audioStalled && tl.lastAudioAt > 0 && now - tl.lastAudioAt > AUDIO_STALL_MS) {
+    const elapsedBeforeSilence = Math.max(0, (tl.lastAudioAt - tl.updatedAt) / 1000);
+    tl.frozenPosition = Math.min(tl.duration, Math.max(0, tl.position + elapsedBeforeSilence));
+    tl.audioStalled = true;
+    return true;
+  }
+  return false;
+}
+
 export function getLivePosition(state: MediaState, now: number): number {
-  const { position, duration, updatedAt } = state.timeline;
+  const {
+    position,
+    duration,
+    updatedAt,
+    stalled,
+    audioStalled,
+    frozenPosition,
+    audioConnected,
+  } = state.timeline;
   if (duration <= 0) return 0;
-  if (state.playback.state !== 'playing') {
+  if (state.playback.state !== 'playing' || stalled) {
     return Math.min(duration, Math.max(0, position));
+  }
+  if (audioConnected && audioStalled) {
+    return Math.min(duration, Math.max(0, frozenPosition));
   }
   const elapsed = Math.max(0, (now - updatedAt) / 1000);
   return Math.min(duration, Math.max(0, position + elapsed));

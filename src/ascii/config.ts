@@ -3,9 +3,9 @@
 
 export type AsciiRampStyle = 'code' | 'classic' | 'minimal' | 'blocks' | 'katakana' | 'binary';
 
-export type CaptionStyle = 'off' | 'text' | 'swatches' | 'bar';
+export type CaptionStyle = 'off' | 'text' | 'swatches' | 'bar' | 'eqbar';
 
-export type TransitionStyle = 'none' | 'scanline' | 'decode' | 'beam' | 'signal';
+export type TransitionStyle = 'none' | 'scanline' | 'beam' | 'signal';
 
 export type IdleMode = 'off' | 'prompt' | 'matrix' | 'waves';
 
@@ -32,10 +32,8 @@ export interface AsciiSettings {
   vhs: number;
   /** Audio reactivity strength (0 = off, 0.75 = default, up to 1.5). */
   audioReactivity: number;
-  /** Show compact segmented terminal equalizer strip below the caption. */
-  showEqualizer: boolean;
-  /** Mouse Spotlight + Glyph Repel strength (0 = off, 0.75 = default, up to 1.5). */
-  mouseReactivity: number;
+  /** Soft Phosphor Spotlight halo under moving desktop cursor. */
+  mouseSpotlight: boolean;
 }
 
 export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
@@ -50,8 +48,7 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   fisheye: 0.22,
   vhs: 0.35,
   audioReactivity: 0.75,
-  showEqualizer: false,
-  mouseReactivity: 0.75,
+  mouseSpotlight: true,
 };
 
 export const TUNING = {
@@ -95,7 +92,6 @@ export const TRANSITION_DURATIONS_MS: Record<
   { switch: number; enter: number; exit: number }
 > = {
   scanline: { switch: 1050, enter: 900, exit: 600 },
-  decode: { switch: 1150, enter: 950, exit: 650 },
   beam: { switch: 1350, enter: 950, exit: 700 },
   signal: { switch: 1450, enter: 1100, exit: 700 },
 };

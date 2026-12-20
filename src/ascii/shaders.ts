@@ -43,7 +43,7 @@ uniform float u_sharpen;
 uniform float u_chromaWeight;
 uniform float u_saturation;
 
-uniform int u_transMode;        // 0=none, 1=scanline, 2=decode, 3=beam, 4=signal
+uniform int u_transMode;        // 0=none, 1=scanline, 3=beam, 4=signal
 uniform float u_transProgress;  // 0..1
 uniform int u_transKind;        // 0=switch, 1=enter, 2=exit
 uniform float u_transSeed;
@@ -66,8 +66,7 @@ uniform float u_audioBeat;
 uniform float u_audioStrength;
 uniform float u_audioTime;
 uniform vec2 u_mousePx;         // bottom-up physical pixel position
-uniform float u_mouseActive;    // 0..1 scaled by mouseReactivity
-uniform float u_mouseSpeed;     // smoothed cursor speed
+uniform float u_mouseActive;    // 0..1 when Mouse Spotlight is enabled
 
 out vec4 outColor;
 
@@ -113,18 +112,6 @@ float mouseSpotAt(vec2 px) {
   return exp(-dot(d, d) / (r * r * 0.42)) * clamp(u_mouseActive, 0.0, 1.5);
 }
 
-vec2 cursorRepelDelta(vec2 cellCenterPx) {
-  if (u_mouseActive <= 0.001) return vec2(0.0);
-  float r = mouseRadiusPx();
-  vec2 diff = cellCenterPx - u_mousePx;
-  float dist = length(diff);
-  if (dist >= r || dist < 0.5) return vec2(0.0);
-  float falloff = smoothstep(r, 0.0, dist);
-  float pushCells = (1.8 + min(1.4, u_mouseSpeed * 0.6)) * u_mouseActive;
-  vec2 dir = diff / dist;
-  return dir * (falloff * falloff * pushCells);
-}
-
 vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
   float breathe = 1.0 + (u_audioMid * 0.36 + u_audioBass * 0.22) * u_audioStrength;
   float effStrength = u_washStrength * breathe;
@@ -165,16 +152,14 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
   ivec2 cell = px / u_cell;
   ivec2 inCell = px - cell * u_cell;
   vec2 cellCenterPx = (vec2(cell) + 0.5) * vec2(u_cell);
-  vec2 repel = cursorRepelDelta(cellCenterPx);
   float spot = mouseSpotAt(cellCenterPx);
   float audioBoost = u_audioBass * u_audioStrength;
 
   if (u_idleMode == 2) {
     // Matrix Rain: two falling phosphor green glyph streams per column using active atlas.
     float totalRows = max(1.0, u_resolution.y / float(u_cell.y));
-    vec2 sampleCell = vec2(cell) - repel;
-    float colIdx = round(sampleCell.x);
-    float row = totalRows - 1.0 - sampleCell.y;
+    float colIdx = float(cell.x);
+    float row = totalRows - 1.0 - float(cell.y);
     float span = totalRows + 28.0;
 
     float bestIntensity = 0.0;
@@ -198,8 +183,8 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
         if (strength > bestIntensity) {
           bestIntensity = strength;
           bestHead = isHead;
-          float phase = floor(u_idleTime * (1.6 + colSeed * 2.2) + hash12(vec2(colIdx, floor(row))) * 11.0);
-          bestHash = hash12(vec2(colIdx + phase * 0.37, floor(row) + fs * 5.0));
+          float phase = floor(u_idleTime * (1.6 + colSeed * 2.2) + hash12(vec2(colIdx, row)) * 11.0);
+          bestHash = hash12(vec2(colIdx + phase * 0.37, row + fs * 5.0));
         }
       }
     }
@@ -225,7 +210,7 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
   }
 
   // u_idleMode == 3: ASCII Waves — slow drifting cool phosphor white-blue contour waves.
-  vec2 gp = ((vec2(cell) - repel) * vec2(u_cell)) / u_resolution;
+  vec2 gp = (vec2(cell) * vec2(u_cell)) / u_resolution;
   float aspect = u_resolution.x / max(1.0, u_resolution.y);
   vec2 ap = (gp - 0.5) * vec2(aspect, 1.0);
 
@@ -276,10 +261,8 @@ vec4 evalCover(
   ivec2 cell = localPx / u_cell;
   ivec2 inCell = localPx - cell * u_cell;
   vec2 cellCenterPx = vec2(origin) + (vec2(cell) + 0.5) * vec2(u_cell);
-  vec2 repel = cursorRepelDelta(cellCenterPx);
   float spot = mouseSpotAt(cellCenterPx);
   vec2 cellTop = vec2(float(cell.x), grid.y - 1.0 - float(cell.y));
-  cellTop = clamp(cellTop + vec2(-repel.x, repel.y), vec2(0.0), max(vec2(0.0), grid - 1.0));
 
   float lod = max(0.0, log2(max(imgSize.x / grid.x, imgSize.y / grid.y)) - 0.5);
   vec3 c = sampleCell(tex, cellTop, grid, lod);
@@ -459,39 +442,6 @@ void main() {
       float edgeEnv = sin(u_transProgress * 3.14159);
       col += applySat(vec3(0.70, 0.92, 1.0)) * band * 0.36 * edgeEnv;
     }
-    outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
-    return;
-  }
-
-  // 2. Glyph Decode: clean per-cell cyan scramble wave locking into destination.
-  if (u_transMode == 2) {
-    vec2 gCell = floor(gl_FragCoord.xy / vec2(u_cell));
-    float normY = clamp((float(maxY) - gl_FragCoord.y) / max(1.0, float(maxY - minY)), 0.0, 1.0);
-    float delay = hash12(gCell + u_transSeed) * 0.56 + normY * 0.18;
-    float localP = clamp((u_transProgress - delay) / 0.26, 0.0, 1.0);
-    float scramble = sin(localP * 3.14159);
-    float tick = floor(u_transProgress * 22.0);
-
-    vec4 src = u_hasPrev == 1
-      ? evalCover(
-          px, u_prevImage, u_prevOrigin, u_prevSize, u_prevGrid, u_prevImageSize,
-          u_prevExpLow, u_prevExpHigh, u_prevAlpha, scramble * 0.95, tick
-        )
-      : vec4(0.0);
-
-    vec4 dst = u_hasImage == 1
-      ? evalCover(
-          px, u_image, u_coverOrigin, u_coverSize, u_grid, u_imageSize,
-          u_expLow, u_expHigh, u_coverAlpha, scramble * 0.95, tick
-        )
-      : vec4(0.0);
-
-    float k = smoothstep(0.2, 0.8, localP);
-    vec3 srcCol = mix(backdrop, src.rgb, src.a);
-    vec3 dstCol = mix(backdrop, dst.rgb, dst.a);
-    vec3 col = mix(srcCol, dstCol, k);
-    float activeInk = max(src.a, dst.a);
-    col += applySat(vec3(0.72, 0.92, 1.0)) * scramble * activeInk * 0.20;
     outColor = vec4(clamp(col, 0.0, 1.0), 1.0);
     return;
   }

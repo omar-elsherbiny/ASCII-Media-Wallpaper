@@ -16,7 +16,13 @@ import { RAMP_CANDIDATES, RAMP_LEVELS, TRANSITION_DURATIONS_MS } from '../src/as
 import type { AsciiRampStyle, TransitionStyle } from '../src/ascii/config';
 import { createAudioAnalyzer, EQ_BAR_COUNT } from '../src/audio';
 import { createMouseTracker } from '../src/mouse';
-import { clearTrackState, createInitialState } from '../src/state';
+import {
+  clearTrackState,
+  createInitialState,
+  getLivePosition,
+  resetTimeline,
+  syncTimelineAudio,
+} from '../src/state';
 
 function check(condition: boolean, message: string): void {
   if (!condition) throw new Error(`FAIL: ${message}`);
@@ -154,7 +160,6 @@ function check(condition: boolean, message: string): void {
 
   const activeTransitions: Array<Exclude<TransitionStyle, 'none'>> = [
     'scanline',
-    'decode',
     'beam',
     'signal',
   ];
@@ -230,6 +235,44 @@ function check(condition: boolean, message: string): void {
   let left = mt.step(5032, 0.05);
   for (let k = 0; k < 50; k++) left = mt.step(5080 + k * 50, 0.05);
   check(left.active === 0, 'mouseleave fades mouse cleanly to 0');
+}
+
+// Hybrid Smart Clock (anti-wander buffering & track reset)
+{
+  const s = createInitialState();
+  s.playback.state = 'playing';
+  s.timeline.duration = 200;
+  s.timeline.position = 40;
+  s.timeline.updatedAt = 1000;
+  s.timeline.lastAudioAt = 1000;
+
+  // Unconnected audio never freezes playback (e.g. WE without audio listener)
+  check(getLivePosition(s, 5000) === 44, 'unconnected audio advances normally');
+
+  // Audio active at t=3000 -> advances cleanly to 42s
+  syncTimelineAudio(s, true, 3000);
+  check(getLivePosition(s, 3000) === 42, 'live audio advances clock accurately');
+
+  // Audio stops at t=3000; silence observed at 4000ms (<1.5s grace) -> still extrapolating
+  syncTimelineAudio(s, false, 4000);
+  check(!s.timeline.audioStalled, 'silence under 1.5s stays within grace window');
+
+  // Past 1.5s silence (t=4600ms) -> snaps back to lastAudioAt (42s), zero +1.6s overshoot!
+  const changed = syncTimelineAudio(s, false, 4600);
+  check(changed && s.timeline.audioStalled, 'silence >1.5s triggers audioStalled');
+  check(getLivePosition(s, 10000) === 42, 'frozen clock stays pinned during long buffer');
+
+  // Audio resumes at t=10000 -> re-anchors at 42s and ticks from there without jumping to 49s
+  const resumed = syncTimelineAudio(s, true, 10000);
+  check(resumed && !s.timeline.audioStalled, 'audio resume unfreezes timeline');
+  check(getLivePosition(s, 12000) === 44, 'resumed clock continues smoothly from frozen pos');
+
+  // Repeated OS position sets stalled = true cleanly
+  s.timeline.stalled = true;
+  check(getLivePosition(s, 20000) === 42, 'OS-stalled timeline refuses to extrapolate');
+
+  resetTimeline(s);
+  check(s.timeline.duration === 0 && s.timeline.position === 0 && !s.timeline.stalled, 'resetTimeline clears stale track time');
 }
 
 console.log('ALL HELPER TESTS PASSED');

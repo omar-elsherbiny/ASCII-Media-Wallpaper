@@ -18,7 +18,8 @@
 					{ "label": "Off", "value": "off" },
 					{ "label": "Text + t%", "value": "text" },
 					{ "label": "Text + Swatches + t%", "value": "swatches" },
-					{ "label": "Text + Progress Bar", "value": "bar" }
+					{ "label": "Text + Progress Bar", "value": "bar" },
+					{ "label": "Text + Equalizer + Bar", "value": "eqbar" }
 				]
 			},
 			"ambientWash": {
@@ -70,7 +71,6 @@
 				"options": [
 					{ "label": "Off", "value": "none" },
 					{ "label": "Scanline Print", "value": "scanline" },
-					{ "label": "Glyph Decode", "value": "decode" },
 					{ "label": "CRT Power Beam", "value": "beam" },
 					{ "label": "Signal Lock", "value": "signal" }
 				]
@@ -123,23 +123,14 @@
 				"max": 150,
 				"editable": true
 			},
-			"showEqualizer": {
+			"mouseSpotlight": {
 				"order": 12,
-				"text": "Audio Equalizer Strip",
+				"text": "Mouse Spotlight",
 				"type": "bool",
-				"value": false
-			},
-			"mouseReactivity": {
-				"order": 13,
-				"text": "Mouse Reactivity (%)",
-				"type": "slider",
-				"value": 75,
-				"min": 0,
-				"max": 150,
-				"editable": true
+				"value": true
 			},
 			"schemecolor": {
-				"order": 14,
+				"order": 13,
 				"text": "ui_browse_properties_scheme_color",
 				"type": "color",
 				"value": "0 0 0"
