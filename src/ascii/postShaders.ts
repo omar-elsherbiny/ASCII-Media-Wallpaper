@@ -52,9 +52,11 @@ uniform float u_fisheye;
 uniform float u_vhs;
 uniform vec3 u_bg;
 
-// Future Part 3 hooks (default 0.0 until audio/mouse pass is wired)
+// Part 3: live audio & mouse reactivity
 uniform float u_audioBass;
 uniform float u_audioEnergy;
+uniform float u_audioBeat;
+uniform float u_audioStrength;
 uniform vec2 u_mouse;
 
 out vec4 outColor;
@@ -81,17 +83,18 @@ void main() {
   vec2 centered = uv * 2.0 - 1.0;
   float r2 = dot(centered, centered);
 
-  // 1. Subtle CRT barrel fisheye across the entire display
-  float k = u_fisheye * 0.14;
-  vec2 fishUv = centered * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
+  // 1. Subtle CRT barrel fisheye + micro bass kick breathe across the entire display
+  float k = u_fisheye * 0.14 + u_audioBeat * 0.018 * u_audioStrength;
+  float breathe = 1.0 - u_audioBeat * 0.008 * u_audioStrength;
+  vec2 fishUv = centered * breathe * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
 
   // Curved screen boundary mask so edges outside [0, 1] fall cleanly to u_bg
   vec2 edge = smoothstep(vec2(0.0), vec2(0.008), fishUv) *
               smoothstep(vec2(1.0), vec2(0.992), fishUv);
   float inside = edge.x * edge.y;
 
-  // 2. Subtle VHS horizontal tape wave + rare sweeping crease (inspired by Cats_Are_Liquid)
-  float vhsAmp = u_vhs * (1.0 + u_audioBass * 0.35);
+  // 2. Subtle VHS horizontal tape wave + rare sweeping crease + bass wave bump
+  float vhsAmp = u_vhs * (1.0 + u_audioBass * 0.38 * u_audioStrength);
   float tickTime = floor(u_time * 24.0);
   float wave = (
     sin(fishUv.y * 42.0 + u_time * 3.1) * 0.45 +
@@ -104,8 +107,8 @@ void main() {
 
   vec2 sampleUv = vec2(fishUv.x + wave + crease, fishUv.y);
 
-  // 3. Subtle horizontal + radial RGB chromatic fringe (shared by ASCII and HUD)
-  float fringe = (0.0008 + 0.0015 * r2) * vhsAmp;
+  // 3. Subtle horizontal + radial RGB chromatic fringe + bass kick fringe punch
+  float fringe = (0.0008 + 0.0015 * r2) * vhsAmp + u_audioBeat * 0.0016 * u_audioStrength;
   vec3 col;
   vec3 hudCol;
   float hudAlpha;
@@ -130,7 +133,7 @@ void main() {
   // 4. Phosphor bloom (cached half-res texture covering both ASCII and HUD)
   if (u_bloomStrength > 0.001) {
     vec3 bloom = texture(u_bloom, clamp(fishUv, 0.0, 1.0)).rgb;
-    col += bloom * (u_bloomStrength * (0.85 + u_audioEnergy * 0.25));
+    col += bloom * (u_bloomStrength * (0.85 + u_audioEnergy * 0.42 * u_audioStrength));
   }
 
   // 5. Fine analog film grain + gentle AC beat hum

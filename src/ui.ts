@@ -19,6 +19,7 @@ function displayValue(value: string | number | boolean | null): string {
 
 export interface UI {
   render(state: MediaState): void;
+  onAudio(bins: ArrayLike<number>): void;
 }
 
 export function createUI(): UI {
@@ -45,6 +46,7 @@ export function createUI(): UI {
     textColor: requireEl<HTMLElement>('#dbg-text'),
     highContrastColor: requireEl<HTMLElement>('#dbg-high-contrast'),
     timeline: requireEl<HTMLElement>('#dbg-timeline'),
+    audio: requireEl<HTMLElement>('#dbg-audio'),
     localRes: requireEl<HTMLElement>('#dbg-local-res'),
     localDominant: requireEl<HTMLElement>('#dbg-local-dominant'),
     events: requireEl<HTMLElement>('#dbg-events'),
@@ -62,6 +64,11 @@ export function createUI(): UI {
       exposureReadout.textContent = exposure
         ? `${exposure.low.toFixed(2)} – ${exposure.high.toFixed(2)}`
         : '—';
+    },
+    onAudioChange: (audio) => {
+      debug.audio.textContent = audio.active
+        ? `B:${audio.bass.toFixed(2)} M:${audio.mid.toFixed(2)} T:${audio.treble.toFixed(2)} K:${audio.beat.toFixed(2)}`
+        : 'silent';
     },
   });
   bindAsciiControls(ascii, stage, DEFAULT_ASCII_SETTINGS);
@@ -284,5 +291,8 @@ export function createUI(): UI {
     syncTimelineLoop(state);
   }
 
-  return { render };
+  return {
+    render,
+    onAudio: (bins) => ascii.setAudioSamples(bins),
+  };
 }

@@ -32,6 +32,8 @@ const PCT_SLIDERS = [
   ['bloom', 150],
   ['fisheye', 100],
   ['vhs', 100],
+  ['audioReactivity', 150],
+  ['mouseReactivity', 150],
 ] as const;
 
 /**
@@ -55,6 +57,9 @@ export function bindAsciiControls(
     bloom: requireEl<HTMLElement>('#ctl-bloom-val'),
     fisheye: requireEl<HTMLElement>('#ctl-fisheye-val'),
     vhs: requireEl<HTMLElement>('#ctl-vhs-val'),
+    audioReactivity: requireEl<HTMLElement>('#ctl-audioReactivity-val'),
+    showEqualizer: requireEl<HTMLElement>('#ctl-showEqualizer-val'),
+    mouseReactivity: requireEl<HTMLElement>('#ctl-mouseReactivity-val'),
   };
 
   function syncReadouts(): void {
@@ -68,6 +73,9 @@ export function bindAsciiControls(
     readouts.bloom.textContent = current.bloom.toFixed(2);
     readouts.fisheye.textContent = current.fisheye.toFixed(2);
     readouts.vhs.textContent = current.vhs.toFixed(2);
+    readouts.audioReactivity.textContent = current.audioReactivity.toFixed(2);
+    readouts.showEqualizer.textContent = String(current.showEqualizer);
+    readouts.mouseReactivity.textContent = current.mouseReactivity.toFixed(2);
   }
 
   stage.dataset.debug = 'false';
@@ -113,6 +121,11 @@ export function bindAsciiControls(
         (CAPTION_STYLES as readonly string[]).includes(caption)
       ) {
         patch.captionStyle = caption as CaptionStyle;
+      }
+
+      const equalizer = props.showEqualizer?.value;
+      if (typeof equalizer === 'boolean') {
+        patch.showEqualizer = equalizer;
       }
 
       const debug = props.showDebug?.value;

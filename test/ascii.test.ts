@@ -14,6 +14,8 @@ import {
 } from '../src/ascii/math';
 import { RAMP_CANDIDATES, RAMP_LEVELS, TRANSITION_DURATIONS_MS } from '../src/ascii/config';
 import type { AsciiRampStyle, TransitionStyle } from '../src/ascii/config';
+import { createAudioAnalyzer, EQ_BAR_COUNT } from '../src/audio';
+import { createMouseTracker } from '../src/mouse';
 import { clearTrackState, createInitialState } from '../src/state';
 
 function check(condition: boolean, message: string): void {
@@ -163,6 +165,71 @@ function check(condition: boolean, message: string): void {
       `${mode} defines tuned switch, enter, and exit durations`
     );
   }
+}
+
+// createAudioAnalyzer
+{
+  const az = createAudioAnalyzer();
+  const silent = az.step(0.016);
+  check(!silent.active && silent.energy === 0 && silent.bars.length === EQ_BAR_COUNT, 'silence stays inactive with 32 bars');
+
+  az.ingest([Number.NaN, -1, Number.POSITIVE_INFINITY]);
+  const bad = az.step(0.016);
+  check(Number.isFinite(bad.bass) && bad.bass === 0 && bad.bars.every((v) => v >= 0 && v <= 1), 'guards invalid audio bins');
+
+  const bassBins = new Array<number>(128).fill(0);
+  for (let i = 0; i <= 5; i++) {
+    bassBins[i] = 0.8;
+    bassBins[i + 64] = 0.8;
+  }
+  az.ingest(bassBins);
+  let bassFrame = az.step(0.05);
+  for (let k = 0; k < 4; k++) {
+    az.ingest(bassBins);
+    bassFrame = az.step(0.05);
+  }
+  check(bassFrame.active && bassFrame.bass > 0.5 && bassFrame.bass > bassFrame.treble, 'bass-only signal drives bass over treble');
+  check(bassFrame.beat > 0.1, 'sudden bass jump triggers beat detector');
+
+  // Auto-gain bounds loud signals to [0..1]
+  const loud = new Array<number>(128).fill(1.9);
+  az.ingest(loud);
+  const loudFrame = az.step(0.05);
+  check(loudFrame.bass <= 1 && loudFrame.energy <= 1 && loudFrame.bars.every((v) => v <= 1), 'auto-gain clamps loud audio to 0..1');
+
+  // Silence timeout cleanly decays back to inactive
+  let decay = loudFrame;
+  for (let k = 0; k < 60; k++) decay = az.step(0.05);
+  check(!decay.active && decay.energy === 0, 'audio decays cleanly to silence');
+}
+
+// createMouseTracker
+{
+  const mt = createMouseTracker();
+  const initial = mt.step(0, 0.016);
+  check(initial.active === 0, 'mouse starts inactive');
+
+  mt.onMove(0.8, 0.3, 100);
+  const first = mt.step(116, 0.016);
+  check(first.active > 0 && Math.abs(first.x - 0.8) < 0.01 && Math.abs(first.y - 0.3) < 0.01, 'first move snaps position and activates');
+
+  mt.onMove(0.2, 0.7, 200);
+  const moved = mt.step(216, 0.016);
+  check(moved.x < 0.8 && moved.x > 0.2 && moved.speed > 0, 'mouse damps position and tracks speed');
+
+  // Hold past 1200ms -> fades back to rest
+  let rested = moved;
+  for (let k = 0; k < 50; k++) {
+    rested = mt.step(1600 + k * 50, 0.05);
+  }
+  check(rested.active === 0, 'parked mouse fades back to 0');
+
+  mt.onMove(0.5, 0.5, 5000);
+  mt.step(5016, 0.016);
+  mt.onLeave();
+  let left = mt.step(5032, 0.05);
+  for (let k = 0; k < 50; k++) left = mt.step(5080 + k * 50, 0.05);
+  check(left.active === 0, 'mouseleave fades mouse cleanly to 0');
 }
 
 console.log('ALL HELPER TESTS PASSED');

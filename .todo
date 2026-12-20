@@ -3,11 +3,11 @@
 
 - tv overlay
 
-- smoother pause transition
-- change scanline print
-- glyph decode alt
-- CRT powerbeam transition longer
+- time wanders from buffering
 
-- cull ascii ramps
+- cull settings
 - category the settings
 - clear debug
+
+discuss with me now the possible audio and mouse effects (part 3) i have some ideas but we are currently just brainstorming and planning and i want to understand all aspects of it
+[/plan](slashCommand;plan) [/grill-me](slashCommand;grill-me) 

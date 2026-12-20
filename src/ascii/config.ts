@@ -30,6 +30,12 @@ export interface AsciiSettings {
   fisheye: number;
   /** Animated VHS grain, tape wave, and RGB fringe (0 = off, 0.35 = default, up to 1.0). */
   vhs: number;
+  /** Audio reactivity strength (0 = off, 0.75 = default, up to 1.5). */
+  audioReactivity: number;
+  /** Show compact segmented terminal equalizer strip below the caption. */
+  showEqualizer: boolean;
+  /** Mouse Spotlight + Glyph Repel strength (0 = off, 0.75 = default, up to 1.5). */
+  mouseReactivity: number;
 }
 
 export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
@@ -43,6 +49,9 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   bloom: 0.55,
   fisheye: 0.22,
   vhs: 0.35,
+  audioReactivity: 0.75,
+  showEqualizer: false,
+  mouseReactivity: 0.75,
 };
 
 export const TUNING = {

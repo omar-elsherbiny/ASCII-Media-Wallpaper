@@ -1,5 +1,122 @@
 "use strict";
 (() => {
+  // src/audio.ts
+  var EQ_BAR_COUNT = 32;
+  function clamp01(v) {
+    if (!Number.isFinite(v)) return 0;
+    return Math.min(1, Math.max(0, v));
+  }
+  function safeBin(raw, idx) {
+    if (idx < 0 || idx >= raw.length) return 0;
+    const v = Number(raw[idx]);
+    return Number.isFinite(v) ? Math.min(2, Math.max(0, v)) : 0;
+  }
+  function smoothEnv(cur, dst, attackK, releaseK) {
+    return cur + (dst - cur) * (dst > cur ? attackK : releaseK);
+  }
+  var BAR_RANGES = Array.from({ length: EQ_BAR_COUNT }, (_, i) => {
+    const start = Math.floor(Math.pow(i / EQ_BAR_COUNT, 1.55) * 55);
+    const next = Math.floor(Math.pow((i + 1) / EQ_BAR_COUNT, 1.55) * 55);
+    return [start, Math.max(start, next - 1)];
+  });
+  function createAudioAnalyzer() {
+    let rawBass = 0;
+    let rawMid = 0;
+    let rawTreble = 0;
+    const rawBars = new Float32Array(EQ_BAR_COUNT);
+    let gainPeak = 0.18;
+    let bass = 0;
+    let mid = 0;
+    let treble = 0;
+    let slowBass = 0;
+    let slowTreble = 0;
+    let beat = 0;
+    let treblePeak = 0;
+    const bars = new Array(EQ_BAR_COUNT).fill(0);
+    let ageSinceIngest = 99;
+    const mono = new Float32Array(64);
+    function ingest(rawBins) {
+      const len = rawBins?.length ?? 0;
+      if (len === 0) return;
+      ageSinceIngest = 0;
+      if (len >= 128) {
+        for (let i = 0; i < 64; i++) {
+          mono[i] = 0.5 * (safeBin(rawBins, i) + safeBin(rawBins, i + 64));
+        }
+      } else {
+        for (let i = 0; i < 64; i++) {
+          mono[i] = i < len ? safeBin(rawBins, i) : 0;
+        }
+      }
+      let sumBass = 0;
+      for (let i = 0; i <= 5; i++) sumBass += mono[i];
+      rawBass = sumBass / 6;
+      let sumMid = 0;
+      for (let i = 6; i <= 22; i++) sumMid += mono[i];
+      rawMid = sumMid / 17 * 1.15;
+      let sumTreble = 0;
+      for (let i = 23; i <= 52; i++) sumTreble += mono[i];
+      rawTreble = sumTreble / 30 * 1.45;
+      for (let b = 0; b < EQ_BAR_COUNT; b++) {
+        const [lo, hi] = BAR_RANGES[b];
+        let sum = 0;
+        for (let k = lo; k <= hi; k++) sum += mono[k];
+        const tilt = 1 + b / (EQ_BAR_COUNT - 1) * 0.65;
+        rawBars[b] = sum / (hi - lo + 1) * tilt;
+      }
+    }
+    function step(dtSec) {
+      const dt = Math.min(0.1, Math.max(1e-3, dtSec));
+      ageSinceIngest += dt;
+      if (ageSinceIngest > 0.25) {
+        rawBass = 0;
+        rawMid = 0;
+        rawTreble = 0;
+        rawBars.fill(0);
+      }
+      const rawPeak = Math.max(rawBass, rawMid, rawTreble);
+      gainPeak = Math.max(0.18, gainPeak - 0.45 * dt, rawPeak);
+      const nBass = clamp01(rawBass / gainPeak);
+      const nMid = clamp01(rawMid / gainPeak);
+      const nTreble = clamp01(rawTreble / gainPeak);
+      const attackK = 1 - Math.exp(-dt * 26);
+      const releaseK = 1 - Math.exp(-dt * 7.5);
+      const slowK = 1 - Math.exp(-dt * 2.2);
+      bass = smoothEnv(bass, nBass, attackK, releaseK);
+      mid = smoothEnv(mid, nMid, attackK, releaseK);
+      treble = smoothEnv(treble, nTreble, attackK, releaseK);
+      slowBass += (bass - slowBass) * slowK;
+      slowTreble += (treble - slowTreble) * slowK;
+      const rawBeat = clamp01((bass - slowBass) * 3.4);
+      const rawTreblePeak = clamp01((treble - slowTreble) * 3.6);
+      beat = smoothEnv(beat, rawBeat, attackK, 1 - Math.exp(-dt * 11));
+      treblePeak = smoothEnv(treblePeak, rawTreblePeak, attackK, 1 - Math.exp(-dt * 13));
+      let maxBar = 0;
+      for (let b = 0; b < EQ_BAR_COUNT; b++) {
+        const target = clamp01(rawBars[b] / gainPeak);
+        bars[b] = smoothEnv(bars[b], target, attackK, releaseK);
+        if (bars[b] < 4e-3) bars[b] = 0;
+        if (bars[b] > maxBar) maxBar = bars[b];
+      }
+      if (bass < 4e-3) bass = 0;
+      if (mid < 4e-3) mid = 0;
+      if (treble < 4e-3) treble = 0;
+      if (beat < 4e-3) beat = 0;
+      if (treblePeak < 4e-3) treblePeak = 0;
+      const energy = clamp01(bass * 0.45 + mid * 0.35 + treble * 0.2);
+      const active = energy > 0.012 || maxBar > 0.015;
+      return { bass, mid, treble, energy, beat, treblePeak, active, bars };
+    }
+    return { ingest, step };
+  }
+  function registerAudioListener(onSamples) {
+    window.wallpaperRegisterAudioListener?.((audioArray) => {
+      if (audioArray && typeof audioArray.length === "number") {
+        onSamples(audioArray);
+      }
+    });
+  }
+
   // src/state.ts
   var COLOR_HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
   function createInitialState() {
@@ -190,7 +307,10 @@
     ambientWash: 0.75,
     bloom: 0.55,
     fisheye: 0.22,
-    vhs: 0.35
+    vhs: 0.35,
+    audioReactivity: 0.75,
+    showEqualizer: false,
+    mouseReactivity: 0.75
   };
   var TUNING = {
     /** S-curve strength after exposure. 1 = off. */
@@ -228,6 +348,80 @@
   };
   var TYPEWRITER_DURATION_MS = 850;
   var EXPOSURE_SAMPLE_SIZE = 96;
+
+  // src/mouse.ts
+  var HOLD_MS = 1200;
+  function clamp012(v) {
+    if (!Number.isFinite(v)) return 0.5;
+    return Math.min(1, Math.max(0, v));
+  }
+  function createMouseTracker() {
+    let hasMoved = false;
+    let left = true;
+    let lastMoveMs = -Infinity;
+    let targetX = 0.5;
+    let targetY = 0.5;
+    let x = 0.5;
+    let y = 0.5;
+    let vx = 0;
+    let vy = 0;
+    let speed = 0;
+    let active = 0;
+    return {
+      onMove(nx, ny, nowMs) {
+        const cx = clamp012(nx);
+        const cy = clamp012(ny);
+        if (!hasMoved) {
+          x = cx;
+          y = cy;
+          hasMoved = true;
+        }
+        targetX = cx;
+        targetY = cy;
+        left = false;
+        lastMoveMs = nowMs;
+      },
+      onLeave() {
+        left = true;
+      },
+      step(nowMs, dtSec) {
+        const dt = Math.min(0.1, Math.max(1e-3, dtSec));
+        const posAlpha = 1 - Math.exp(-dt * 14);
+        const prevX = x;
+        const prevY = y;
+        x += (targetX - x) * posAlpha;
+        y += (targetY - y) * posAlpha;
+        const vAlpha = 1 - Math.exp(-dt * 10);
+        const rawVx = (x - prevX) / dt;
+        const rawVy = (y - prevY) / dt;
+        vx += (rawVx - vx) * vAlpha;
+        vy += (rawVy - vy) * vAlpha;
+        speed = Math.min(2.5, Math.hypot(vx, vy));
+        if (speed < 5e-3) speed = 0;
+        const shouldHold = hasMoved && !left && nowMs - lastMoveMs <= HOLD_MS;
+        if (shouldHold) {
+          active += (1 - active) * (1 - Math.exp(-dt * 16));
+          if (active > 0.995) active = 1;
+        } else {
+          active *= Math.exp(-dt * 3.2);
+          if (active < 5e-3) active = 0;
+        }
+        return { x, y, vx, vy, speed, active };
+      }
+    };
+  }
+  function bindMouseListeners(tracker, onWake) {
+    window.addEventListener("mousemove", (event) => {
+      const w = Math.max(1, window.innerWidth);
+      const h = Math.max(1, window.innerHeight);
+      tracker.onMove(event.clientX / w, event.clientY / h, performance.now());
+      onWake();
+    });
+    window.addEventListener("mouseleave", () => {
+      tracker.onLeave();
+      onWake();
+    });
+  }
 
   // src/ascii/math.ts
   function pickEvenRamp(glyphs, levels) {
@@ -486,6 +680,36 @@
     if (!ctxOrNull) throw new Error("2D canvas is unavailable for HUD overlay");
     const ctx = ctxOrNull;
     let lastKey = "";
+    function paintEqualizerStrip(startX, widthPx, bottomY, dpr, bars, baseRgb, peakRgb, alpha) {
+      const colGap = Math.max(1, Math.round(2 * dpr));
+      const minColW = Math.max(4, Math.round(8 * dpr));
+      const cols = Math.max(8, Math.min(bars.length || 32, Math.floor((widthPx + colGap) / (minColW + colGap))));
+      const colW = Math.max(2, Math.floor((widthPx - (cols - 1) * colGap) / cols));
+      const totalW = cols * colW + (cols - 1) * colGap;
+      const x0 = Math.round(startX + (widthPx - totalW) / 2);
+      const segH = Math.max(2, Math.round(2 * dpr));
+      const segGap = Math.max(1, Math.round(1.5 * dpr));
+      const maxSegs = 5;
+      for (let c = 0; c < cols; c++) {
+        const bIdx = Math.min(bars.length - 1, Math.floor(c / cols * bars.length));
+        const v = bars.length > 0 ? Math.min(1, Math.max(0, bars[bIdx])) : 0;
+        const litSegs = Math.round(v * maxSegs);
+        const cx = x0 + c * (colW + colGap);
+        ctx.fillStyle = toCssRgb(baseRgb, 0.2 * alpha);
+        ctx.fillRect(cx, Math.round(bottomY - segH), colW, segH);
+        for (let s = 0; s < litSegs; s++) {
+          const t = maxSegs > 1 ? s / (maxSegs - 1) : 1;
+          const mixRgb = [
+            baseRgb[0] + (peakRgb[0] - baseRgb[0]) * t,
+            baseRgb[1] + (peakRgb[1] - baseRgb[1]) * t,
+            baseRgb[2] + (peakRgb[2] - baseRgb[2]) * t
+          ];
+          const sy = Math.round(bottomY - segH - s * (segH + segGap));
+          ctx.fillStyle = toCssRgb(mixRgb, (0.48 + 0.48 * t) * alpha);
+          ctx.fillRect(cx, sy, colW, segH);
+        }
+      }
+    }
     function paintIdlePrompt(width, height, dpr, opts) {
       const alpha = Math.min(1, Math.max(0, opts.idleAlpha));
       if (alpha <= 0.01) return;
@@ -544,6 +768,12 @@
         ctx.fillStyle = accentColor;
         ctx.fillRect(Math.round(x2), Math.round(y2 - curH / 2), curW, curH);
       }
+      if (opts.showEqualizer && opts.audioActive) {
+        const eqW = Math.min(Math.round(280 * dpr), Math.round(usableW - 40 * dpr));
+        const eqX = Math.round((usableW - eqW) / 2);
+        const baseCool = applySaturation([0.24, 0.44, 0.78], opts.saturation);
+        paintEqualizerStrip(eqX, eqW, y2 + Math.round(32 * dpr), dpr, opts.audioBars, baseCool, phosphorCool, alpha);
+      }
     }
     function paint(width, height, dpr, rect, hud, opts) {
       if (canvas.width !== width || canvas.height !== height) {
@@ -552,12 +782,15 @@
         lastKey = "";
       }
       const showTrackHud = hud.hasImage && opts.captionStyle !== "off" && rect !== null;
+      const showCoverEq = hud.hasImage && opts.showEqualizer && rect !== null;
       const showPromptIdle = !hud.hasImage && opts.idleMode === "prompt" && opts.idleAlpha > 0.01;
+      const showIdleEq = showPromptIdle && opts.showEqualizer && opts.audioActive;
+      const eqKey = showCoverEq || showIdleEq ? opts.audioBars.map((v) => Math.round(v * 10)).join(",") : "";
       const swatchKey = showTrackHud && opts.captionStyle === "swatches" ? hud.swatches.slice(0, 5).map((c) => c.map((v) => Math.round(v * 255)).join(",")).join(";") : "";
       const textBar = showTrackHud && opts.captionStyle === "bar" ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS) : null;
       const typed = showTrackHud ? sliceTypewriter(hud.title, hud.artist, opts.captionReveal) : null;
       let nextKey;
-      if (showTrackHud && rect && typed) {
+      if ((showTrackHud || showCoverEq) && rect) {
         nextKey = [
           "hud",
           width,
@@ -566,13 +799,12 @@
           `${rect.x},${rect.y},${rect.width},${rect.height}`,
           hud.playing ? "1" : "0",
           opts.hudDimAlpha.toFixed(2),
-          typed.titleShown,
-          typed.artistShown,
-          typed.showCursor ? "1" : "0",
+          typed ? `${typed.titleShown}|${typed.artistShown}|${typed.showCursor ? 1 : 0}` : "nocap",
           textBar ? `${textBar.filled.length}|${hud.clockText}` : `${hud.progressPct}|${hud.clockText}`,
           opts.captionStyle,
           opts.saturation.toFixed(2),
-          swatchKey
+          swatchKey,
+          showCoverEq ? `eq:${eqKey}` : ""
         ].join("|");
       } else if (showPromptIdle) {
         nextKey = [
@@ -584,7 +816,8 @@
           opts.clock24,
           opts.promptCursorOn ? "1" : "0",
           opts.saturation.toFixed(2),
-          opts.idleAlpha.toFixed(2)
+          opts.idleAlpha.toFixed(2),
+          showIdleEq ? `eq:${eqKey}` : ""
         ].join("|");
       } else {
         nextKey = `${width}|${height}|empty`;
@@ -596,8 +829,19 @@
         paintIdlePrompt(width, height, dpr, opts);
         return true;
       }
-      if (!showTrackHud || !rect || !typed) return true;
+      if (!rect || !showTrackHud && !showCoverEq) return true;
       const dimAlpha = Math.min(1, Math.max(0.2, opts.hudDimAlpha));
+      const accent = applySaturation(hud.accent, opts.saturation);
+      if (showCoverEq) {
+        const eqBottomY = showTrackHud ? rect.y + rect.height + Math.round(40 * dpr) : rect.y + rect.height + Math.round(24 * dpr);
+        const peakRgb = [
+          Math.min(1, accent[0] * 1.25 + 0.14),
+          Math.min(1, accent[1] * 1.25 + 0.14),
+          Math.min(1, accent[2] * 1.25 + 0.14)
+        ];
+        paintEqualizerStrip(rect.x, rect.width, eqBottomY, dpr, opts.audioBars, accent, peakRgb, dimAlpha);
+      }
+      if (!showTrackHud || !typed) return true;
       const dotFade = Math.min(1, Math.max(0, (dimAlpha - 0.52) / (1 - 0.52)));
       const fontPx = Math.round(11 * dpr);
       ctx.font = `${fontPx}px ${FONT_STACK}`;
@@ -605,7 +849,6 @@
       const y = rect.y + rect.height + Math.round(16 * dpr);
       const leftX = rect.x;
       const rightX = rect.x + rect.width;
-      const accent = applySaturation(hud.accent, opts.saturation);
       let rightReserve = 0;
       if (textBar) {
         const bracketOpen = "[";
@@ -741,9 +984,11 @@ uniform float u_fisheye;
 uniform float u_vhs;
 uniform vec3 u_bg;
 
-// Future Part 3 hooks (default 0.0 until audio/mouse pass is wired)
+// Part 3: live audio & mouse reactivity
 uniform float u_audioBass;
 uniform float u_audioEnergy;
+uniform float u_audioBeat;
+uniform float u_audioStrength;
 uniform vec2 u_mouse;
 
 out vec4 outColor;
@@ -770,17 +1015,18 @@ void main() {
   vec2 centered = uv * 2.0 - 1.0;
   float r2 = dot(centered, centered);
 
-  // 1. Subtle CRT barrel fisheye across the entire display
-  float k = u_fisheye * 0.14;
-  vec2 fishUv = centered * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
+  // 1. Subtle CRT barrel fisheye + micro bass kick breathe across the entire display
+  float k = u_fisheye * 0.14 + u_audioBeat * 0.018 * u_audioStrength;
+  float breathe = 1.0 - u_audioBeat * 0.008 * u_audioStrength;
+  vec2 fishUv = centered * breathe * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
 
   // Curved screen boundary mask so edges outside [0, 1] fall cleanly to u_bg
   vec2 edge = smoothstep(vec2(0.0), vec2(0.008), fishUv) *
               smoothstep(vec2(1.0), vec2(0.992), fishUv);
   float inside = edge.x * edge.y;
 
-  // 2. Subtle VHS horizontal tape wave + rare sweeping crease (inspired by Cats_Are_Liquid)
-  float vhsAmp = u_vhs * (1.0 + u_audioBass * 0.35);
+  // 2. Subtle VHS horizontal tape wave + rare sweeping crease + bass wave bump
+  float vhsAmp = u_vhs * (1.0 + u_audioBass * 0.38 * u_audioStrength);
   float tickTime = floor(u_time * 24.0);
   float wave = (
     sin(fishUv.y * 42.0 + u_time * 3.1) * 0.45 +
@@ -793,8 +1039,8 @@ void main() {
 
   vec2 sampleUv = vec2(fishUv.x + wave + crease, fishUv.y);
 
-  // 3. Subtle horizontal + radial RGB chromatic fringe (shared by ASCII and HUD)
-  float fringe = (0.0008 + 0.0015 * r2) * vhsAmp;
+  // 3. Subtle horizontal + radial RGB chromatic fringe + bass kick fringe punch
+  float fringe = (0.0008 + 0.0015 * r2) * vhsAmp + u_audioBeat * 0.0016 * u_audioStrength;
   vec3 col;
   vec3 hudCol;
   float hudAlpha;
@@ -819,7 +1065,7 @@ void main() {
   // 4. Phosphor bloom (cached half-res texture covering both ASCII and HUD)
   if (u_bloomStrength > 0.001) {
     vec3 bloom = texture(u_bloom, clamp(fishUv, 0.0, 1.0)).rgb;
-    col += bloom * (u_bloomStrength * (0.85 + u_audioEnergy * 0.25));
+    col += bloom * (u_bloomStrength * (0.85 + u_audioEnergy * 0.42 * u_audioStrength));
   }
 
   // 5. Fine analog film grain + gentle AC beat hum
@@ -903,6 +1149,17 @@ uniform vec3 u_washC;
 uniform float u_washStrength;
 uniform vec3 u_bg;
 
+// Part 3: live audio & mouse interactivity
+uniform float u_audioBass;
+uniform float u_audioMid;
+uniform float u_audioTreble;
+uniform float u_audioBeat;
+uniform float u_audioStrength;
+uniform float u_audioTime;
+uniform vec2 u_mousePx;         // bottom-up physical pixel position
+uniform float u_mouseActive;    // 0..1 scaled by mouseReactivity
+uniform float u_mouseSpeed;     // smoothed cursor speed
+
 out vec4 outColor;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -936,28 +1193,61 @@ vec3 applySat(vec3 c) {
   return clamp(mix(vec3(dot(c, LUMA)), c, u_saturation), 0.0, 1.0);
 }
 
+float mouseRadiusPx() {
+  return max(110.0, min(u_resolution.x, u_resolution.y) * 0.16);
+}
+
+float mouseSpotAt(vec2 px) {
+  if (u_mouseActive <= 0.001) return 0.0;
+  float r = mouseRadiusPx();
+  vec2 d = px - u_mousePx;
+  return exp(-dot(d, d) / (r * r * 0.42)) * clamp(u_mouseActive, 0.0, 1.5);
+}
+
+vec2 cursorRepelDelta(vec2 cellCenterPx) {
+  if (u_mouseActive <= 0.001) return vec2(0.0);
+  float r = mouseRadiusPx();
+  vec2 diff = cellCenterPx - u_mousePx;
+  float dist = length(diff);
+  if (dist >= r || dist < 0.5) return vec2(0.0);
+  float falloff = smoothstep(r, 0.0, dist);
+  float pushCells = (1.8 + min(1.4, u_mouseSpeed * 0.6)) * u_mouseActive;
+  vec2 dir = diff / dist;
+  return dir * (falloff * falloff * pushCells);
+}
+
 vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
-  if (u_washStrength <= 0.001) return u_bg;
+  float breathe = 1.0 + (u_audioMid * 0.36 + u_audioBass * 0.22) * u_audioStrength;
+  float effStrength = u_washStrength * breathe;
+  vec3 bgOut = u_bg;
+  if (effStrength > 0.001) {
+    vec2 centerUv = u_hasImage == 1
+      ? (vec2(u_coverOrigin) + 0.5 * vec2(u_coverSize)) / u_resolution
+      : (u_hasPrev == 1
+          ? (vec2(u_prevOrigin) + 0.5 * vec2(u_prevSize)) / u_resolution
+          : vec2(0.5));
+    float aspect = u_resolution.x / max(1.0, u_resolution.y);
+    vec2 p = (uv - centerUv) * vec2(aspect, 1.0);
 
-  vec2 centerUv = u_hasImage == 1
-    ? (vec2(u_coverOrigin) + 0.5 * vec2(u_coverSize)) / u_resolution
-    : (u_hasPrev == 1
-        ? (vec2(u_prevOrigin) + 0.5 * vec2(u_prevSize)) / u_resolution
-        : vec2(0.5));
-  float aspect = u_resolution.x / max(1.0, u_resolution.y);
-  vec2 p = (uv - centerUv) * vec2(aspect, 1.0);
+    vec2 dA = p - vec2(-0.22,  0.14);
+    vec2 dB = p - vec2( 0.24, -0.16);
+    float gA = exp(-dot(dA, dA) * 1.9);
+    float gB = exp(-dot(dB, dB) * 2.1);
+    float gC = exp(-dot(p, p) * 1.05);
 
-  vec2 dA = p - vec2(-0.22,  0.14);
-  vec2 dB = p - vec2( 0.24, -0.16);
-  float gA = exp(-dot(dA, dA) * 1.9);
-  float gB = exp(-dot(dB, dB) * 2.1);
-  float gC = exp(-dot(p, p) * 1.05);
+    vec3 washRgb = (u_washA * gA * 0.56 + u_washB * gB * 0.52 + u_washC * gC * 0.40) * effStrength;
+    washRgb = mix(vec3(dot(washRgb, LUMA)), washRgb, min(u_saturation, 1.35));
 
-  vec3 washRgb = (u_washA * gA * 0.56 + u_washB * gB * 0.52 + u_washC * gC * 0.40) * u_washStrength;
-  washRgb = mix(vec3(dot(washRgb, LUMA)), washRgb, min(u_saturation, 1.35));
+    float lsbDither = (hash12(fragPx) - 0.5) / 255.0;
+    bgOut = clamp(u_bg + washRgb * 0.26 + lsbDither, 0.0, 1.0);
+  }
 
-  float lsbDither = (hash12(fragPx) - 0.5) / 255.0;
-  return clamp(u_bg + washRgb * 0.26 + lsbDither, 0.0, 1.0);
+  float spot = mouseSpotAt(fragPx);
+  if (spot > 0.001) {
+    vec3 halo = mix(vec3(0.05, 0.08, 0.13), u_washA * 0.14, clamp(u_washStrength, 0.0, 1.0));
+    bgOut = clamp(bgOut + applySat(halo) * spot * 0.55, 0.0, 1.0);
+  }
+  return bgOut;
 }
 
 vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
@@ -965,11 +1255,17 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
 
   ivec2 cell = px / u_cell;
   ivec2 inCell = px - cell * u_cell;
+  vec2 cellCenterPx = (vec2(cell) + 0.5) * vec2(u_cell);
+  vec2 repel = cursorRepelDelta(cellCenterPx);
+  float spot = mouseSpotAt(cellCenterPx);
+  float audioBoost = u_audioBass * u_audioStrength;
 
   if (u_idleMode == 2) {
     // Matrix Rain: two falling phosphor green glyph streams per column using active atlas.
     float totalRows = max(1.0, u_resolution.y / float(u_cell.y));
-    float row = totalRows - 1.0 - float(cell.y);
+    vec2 sampleCell = vec2(cell) - repel;
+    float colIdx = round(sampleCell.x);
+    float row = totalRows - 1.0 - sampleCell.y;
     float span = totalRows + 28.0;
 
     float bestIntensity = 0.0;
@@ -978,23 +1274,23 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
 
     for (int s = 0; s < 2; s++) {
       float fs = float(s);
-      float colSeed = hash12(vec2(float(cell.x), 7.31 + fs * 19.7));
+      float colSeed = hash12(vec2(colIdx, 7.31 + fs * 19.7));
       float speed = (4.2 + colSeed * 6.8) * (s == 0 ? 1.0 : 0.72);
-      float offset = hash12(vec2(float(cell.x) + fs * 31.0, 2.17)) * span;
+      float offset = hash12(vec2(colIdx + fs * 31.0, 2.17)) * span;
       float head = mod(u_idleTime * speed + offset, span) - 4.0;
-      float len = 10.0 + hash12(vec2(float(cell.x), 3.1 + fs * 11.3)) * 16.0;
+      float len = 10.0 + hash12(vec2(colIdx, 3.1 + fs * 11.3)) * 16.0;
       float dist = head - row;
 
       if (dist >= 0.0 && dist < len) {
         float tail = pow(1.0 - dist / len, 1.85);
         float isHead = step(dist, 1.15);
         float streamWeight = s == 0 ? 0.68 : 0.36;
-        float strength = tail * streamWeight + isHead * 0.34;
+        float strength = tail * streamWeight + isHead * (0.34 + audioBoost * 0.25);
         if (strength > bestIntensity) {
           bestIntensity = strength;
           bestHead = isHead;
-          float phase = floor(u_idleTime * (1.6 + colSeed * 2.2) + hash12(vec2(float(cell.x), row)) * 11.0);
-          bestHash = hash12(vec2(float(cell.x) + phase * 0.37, row + fs * 5.0));
+          float phase = floor(u_idleTime * (1.6 + colSeed * 2.2) + hash12(vec2(colIdx, floor(row))) * 11.0);
+          bestHash = hash12(vec2(colIdx + phase * 0.37, floor(row) + fs * 5.0));
         }
       }
     }
@@ -1014,21 +1310,22 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
 
     vec3 tailGreen = vec3(0.09, 0.84, 0.36);
     vec3 headWhiteGreen = vec3(0.82, 1.0, 0.88);
-    vec3 ink = applySat(mix(tailGreen, headWhiteGreen, bestHead));
-    return mix(baseBg, ink, clamp(cov * bestIntensity * u_idleAlpha, 0.0, 1.0));
+    vec3 ink = applySat(mix(tailGreen, headWhiteGreen, min(1.0, bestHead + spot * 0.55)));
+    ink = clamp(ink * (1.0 + spot * 0.38 + audioBoost * 0.22), 0.0, 1.0);
+    return mix(baseBg, ink, clamp(cov * (bestIntensity + spot * 0.2) * u_idleAlpha, 0.0, 1.0));
   }
 
   // u_idleMode == 3: ASCII Waves \u2014 slow drifting cool phosphor white-blue contour waves.
-  vec2 gp = (vec2(cell) * vec2(u_cell)) / u_resolution;
+  vec2 gp = ((vec2(cell) - repel) * vec2(u_cell)) / u_resolution;
   float aspect = u_resolution.x / max(1.0, u_resolution.y);
   vec2 ap = (gp - 0.5) * vec2(aspect, 1.0);
 
   float w1 = sin(ap.x * 5.0 + u_idleTime * 0.42 + cos(ap.y * 3.2 - u_idleTime * 0.25));
   float w2 = cos(ap.y * 6.0 - u_idleTime * 0.34 + sin(ap.x * 3.9 + u_idleTime * 0.20));
   float w3 = sin((ap.x + ap.y) * 3.6 + u_idleTime * 0.29);
-  float field = clamp((w1 + w2 * 0.85 + w3 * 0.65) * 0.22 + 0.42, 0.0, 1.0);
+  float field = clamp((w1 + w2 * 0.85 + w3 * 0.65) * 0.22 + 0.42 + audioBoost * 0.14, 0.0, 1.0);
   float rad = 1.0 - smoothstep(0.22, 1.08, length(ap)) * 0.48;
-  float amp = smoothstep(0.16, 0.88, field) * rad;
+  float amp = clamp(smoothstep(0.16, 0.88, field) * rad + spot * 0.14, 0.0, 1.0);
 
   if (amp <= 0.01) return baseBg;
 
@@ -1042,6 +1339,7 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
   ).a;
 
   vec3 waveInk = applySat(mix(vec3(0.16, 0.36, 0.74), vec3(0.76, 0.90, 1.0), amp));
+  waveInk = clamp(waveInk * (1.0 + spot * 0.38 + audioBoost * 0.22), 0.0, 1.0);
   return mix(baseBg, waveInk, clamp(cov * (0.24 + 0.42 * amp) * u_idleAlpha, 0.0, 1.0));
 }
 
@@ -1068,7 +1366,11 @@ vec4 evalCover(
   ivec2 localPx = px - origin;
   ivec2 cell = localPx / u_cell;
   ivec2 inCell = localPx - cell * u_cell;
+  vec2 cellCenterPx = vec2(origin) + (vec2(cell) + 0.5) * vec2(u_cell);
+  vec2 repel = cursorRepelDelta(cellCenterPx);
+  float spot = mouseSpotAt(cellCenterPx);
   vec2 cellTop = vec2(float(cell.x), grid.y - 1.0 - float(cell.y));
+  cellTop = clamp(cellTop + vec2(-repel.x, repel.y), vec2(0.0), max(vec2(0.0), grid - 1.0));
 
   float lod = max(0.0, log2(max(imgSize.x / grid.x, imgSize.y / grid.y)) - 0.5);
   vec3 c = sampleCell(tex, cellTop, grid, lod);
@@ -1086,11 +1388,27 @@ vec4 evalCover(
     float a = pow(l, u_contrast);
     float b = pow(1.0 - l, u_contrast);
     l = a / (a + b);
+    // Bass Density Breathe: gently thickens lit glyphs on kicks without lifting black margins.
+    l = clamp(l + u_audioBass * 0.14 * u_audioStrength, 0.0, 1.0);
+  }
+  if (spot > 0.001) {
+    l = clamp(l + 0.12 * spot * smoothstep(0.0, 0.12, l + 0.03), 0.0, 1.0);
   }
 
   float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
   float steps = float(max(1, u_glyphCount - 1));
   int idx = clamp(int(floor(l * steps + 0.5 + (bayer - 0.5) * DITHER_STRENGTH)), 0, u_glyphCount - 1);
+
+  float shimmerBoost = 0.0;
+  if (u_audioTreble * u_audioStrength > 0.04 && l > 0.14 && u_glyphCount > 2) {
+    float sTick = floor(u_audioTime * 18.0);
+    float sRand = hash12(vec2(cell) + sTick * 0.83);
+    float gate = (0.02 + 0.06 * u_audioTreble) * u_audioStrength;
+    if (sRand < gate) {
+      idx = min(u_glyphCount - 1, idx + 1 + (sRand < gate * 0.35 ? 1 : 0));
+      shimmerBoost = 0.24 * u_audioTreble * u_audioStrength;
+    }
+  }
 
   float flashTint = 0.0;
   if (scrambleMix > 0.01 && u_glyphCount > 1) {
@@ -1113,6 +1431,12 @@ vec4 evalCover(
   float m = max(max(ink.r, ink.g), ink.b);
   vec3 hue = m > 0.001 ? ink / m : vec3(1.0);
   ink = hue * mix(m, 1.0, LIFT * smoothstep(0.0, 0.85, l));
+  if (spot > 0.001) {
+    ink = mix(ink, min(ink * 1.38 + vec3(0.08), vec3(1.0)), min(1.0, spot * 0.72));
+  }
+  if (shimmerBoost > 0.001) {
+    ink = clamp(ink + vec3(shimmerBoost), 0.0, 1.0);
+  }
   if (flashTint > 0.001) {
     ink = mix(ink, applySat(vec3(0.75, 0.94, 1.0)), flashTint * 0.55);
   }
@@ -1452,6 +1776,8 @@ void main() {
     },
     setHud() {
     },
+    setAudioSamples() {
+    },
     setPlaybackState() {
     },
     setDebugOpen() {
@@ -1517,7 +1843,16 @@ void main() {
     "u_washB",
     "u_washC",
     "u_washStrength",
-    "u_bg"
+    "u_bg",
+    "u_audioBass",
+    "u_audioMid",
+    "u_audioTreble",
+    "u_audioBeat",
+    "u_audioStrength",
+    "u_audioTime",
+    "u_mousePx",
+    "u_mouseActive",
+    "u_mouseSpeed"
   ];
   var BLOOM_UNIFORMS = ["u_tex", "u_hud", "u_outSize", "u_dir", "u_extract"];
   var COMP_UNIFORMS = [
@@ -1532,6 +1867,8 @@ void main() {
     "u_bg",
     "u_audioBass",
     "u_audioEnergy",
+    "u_audioBeat",
+    "u_audioStrength",
     "u_mouse"
   ];
   function compile(gl, type, source) {
@@ -1735,6 +2072,14 @@ void main() {
     let lastDrawnMs = 0;
     let lastTimeSec = 0;
     let idleTimeSec = 0;
+    let audioTimeSec = 0;
+    let lastAudioUiMs = 0;
+    const audioAnalyzer = createAudioAnalyzer();
+    const mouseTracker = createMouseTracker();
+    let audioFrame = audioAnalyzer.step(0.016);
+    let mouseFrame = mouseTracker.step(performance.now(), 0.016);
+    let audioWakePending = false;
+    let mouseWakePending = false;
     function dpr() {
       return window.devicePixelRatio || 1;
     }
@@ -1827,7 +2172,8 @@ void main() {
       sizeTarget(gl, res.fboBloomA, bw, bh);
       sizeTarget(gl, res.fboBloomB, bw, bh);
       const rightReserve = debugOpen ? Math.round(DOCK_RESERVED_CSS_PX * ratio) : 0;
-      const captionReserve = settings.captionStyle !== "off" ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
+      const baseCap = settings.captionStyle !== "off" ? settings.showEqualizer ? 56 : CAPTION_RESERVED_CSS_PX : settings.showEqualizer ? 28 : 0;
+      const captionReserve = Math.round(baseCap * ratio);
       const prevRect = hasPrev && prevW > 0 && prevH > 0 ? computeCoverRect(
         w,
         h,
@@ -1895,7 +2241,10 @@ void main() {
           idleAlpha,
           promptCursorOn: cursorOn,
           clock24: formatClock24(/* @__PURE__ */ new Date()),
-          rightReservePx: rightReserve
+          rightReservePx: rightReserve,
+          showEqualizer: settings.showEqualizer,
+          audioBars: audioFrame.bars,
+          audioActive: audioFrame.active
         }
       );
       if (repainted || hudTexDirty) {
@@ -1970,6 +2319,17 @@ void main() {
       gl.uniform3f(u.u_washC, ...currentWash[2]);
       gl.uniform1f(u.u_washStrength, currentWashStrength);
       gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
+      const effAudio = settings.audioReactivity;
+      const effMouse = mouseFrame.active * settings.mouseReactivity;
+      gl.uniform1f(u.u_audioBass, audioFrame.bass);
+      gl.uniform1f(u.u_audioMid, audioFrame.mid);
+      gl.uniform1f(u.u_audioTreble, audioFrame.treble);
+      gl.uniform1f(u.u_audioBeat, audioFrame.beat);
+      gl.uniform1f(u.u_audioStrength, effAudio);
+      gl.uniform1f(u.u_audioTime, audioTimeSec);
+      gl.uniform2f(u.u_mousePx, mouseFrame.x * w, (1 - mouseFrame.y) * h);
+      gl.uniform1f(u.u_mouseActive, effMouse);
+      gl.uniform1f(u.u_mouseSpeed, mouseFrame.speed);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       sceneDirty = false;
       bloomDirty = true;
@@ -2019,9 +2379,15 @@ void main() {
       gl.uniform1f(u.u_fisheye, settings.fisheye);
       gl.uniform1f(u.u_vhs, settings.vhs);
       gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
-      gl.uniform1f(u.u_audioBass, 0);
-      gl.uniform1f(u.u_audioEnergy, 0);
-      gl.uniform2f(u.u_mouse, 0, 0);
+      gl.uniform1f(u.u_audioBass, audioFrame.bass);
+      gl.uniform1f(u.u_audioEnergy, audioFrame.energy);
+      gl.uniform1f(u.u_audioBeat, audioFrame.beat);
+      gl.uniform1f(u.u_audioStrength, settings.audioReactivity);
+      gl.uniform2f(
+        u.u_mouse,
+        (mouseFrame.x * 2 - 1) * mouseFrame.active * settings.mouseReactivity,
+        ((1 - mouseFrame.y) * 2 - 1) * mouseFrame.active * settings.mouseReactivity
+      );
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     function advanceDampers(dtSec) {
@@ -2055,12 +2421,31 @@ void main() {
     function advanceTimeAndTransition(now) {
       const dtSec = Math.min(0.25, Math.max(0, (now - lastTickMs) / 1e3));
       lastTickMs = now;
-      if (playing && image && settings.vhs > 0 || transActive || !image && settings.idleMode !== "off" && settings.vhs > 0) {
+      const prevAudioActive = audioFrame.active;
+      const prevMouseActive = mouseFrame.active > 0;
+      audioFrame = audioAnalyzer.step(dtSec);
+      mouseFrame = mouseTracker.step(now, dtSec);
+      if (audioFrame.active) audioWakePending = false;
+      if (mouseFrame.active > 0) mouseWakePending = false;
+      if (options.onAudioChange && now - lastAudioUiMs >= 120) {
+        lastAudioUiMs = now;
+        options.onAudioChange(audioFrame);
+      }
+      const liveAudio = audioFrame.active && settings.audioReactivity > 0;
+      const liveMouse = mouseFrame.active > 0 && settings.mouseReactivity > 0;
+      if (liveAudio) {
+        audioTimeSec = (audioTimeSec + dtSec) % 3600;
+      }
+      if (liveAudio || liveMouse || prevAudioActive !== audioFrame.active || prevMouseActive !== mouseFrame.active > 0) {
+        sceneDirty = true;
+      }
+      if (playing && image && settings.vhs > 0 || transActive || liveAudio || !image && settings.idleMode !== "off" && settings.vhs > 0) {
         lastTimeSec = (lastTimeSec + dtSec) % 3600;
       }
       if (!image || transActive && (transKind === 1 || transKind === 2)) {
         if (settings.idleMode === "matrix" || settings.idleMode === "waves") {
-          idleTimeSec = (idleTimeSec + dtSec) % 3600;
+          const speedBoost = 1 + (liveAudio ? audioFrame.energy * 1.15 * settings.audioReactivity : 0);
+          idleTimeSec = (idleTimeSec + dtSec * speedBoost) % 3600;
           sceneDirty = true;
         }
       }
@@ -2104,12 +2489,20 @@ void main() {
     }
     function shouldAnimate() {
       if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning) return true;
+      if ((audioFrame.active || audioWakePending) && (settings.audioReactivity > 0 || settings.showEqualizer)) {
+        return true;
+      }
+      if ((mouseFrame.active > 0 || mouseWakePending) && settings.mouseReactivity > 0) {
+        return true;
+      }
       if (Boolean(image) && playing && settings.vhs > 0) return true;
       if (!image && settings.idleMode !== "off") return true;
       return false;
     }
     function getMinFrameGapMs() {
-      if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning || Boolean(image) && playing) {
+      const liveAudio = (audioFrame.active || audioWakePending) && (settings.audioReactivity > 0 || settings.showEqualizer);
+      const liveMouse = (mouseFrame.active > 0 || mouseWakePending) && settings.mouseReactivity > 0;
+      if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning || liveAudio || liveMouse || Boolean(image) && playing) {
         return 0;
       }
       if (!image && settings.idleMode === "prompt" && settings.vhs <= 0) {
@@ -2177,6 +2570,12 @@ void main() {
       sceneDirty = true;
       bloomDirty = true;
       uploadImage();
+      scheduleDraw();
+    });
+    bindMouseListeners(mouseTracker, () => {
+      if (settings.mouseReactivity <= 0) return;
+      mouseWakePending = true;
+      sceneDirty = true;
       scheduleDraw();
     });
     return {
@@ -2252,6 +2651,22 @@ void main() {
         syncLoop();
         scheduleDraw();
       },
+      setAudioSamples(bins) {
+        if (settings.audioReactivity <= 0 && !settings.showEqualizer) return;
+        audioAnalyzer.ingest(bins);
+        let hasEnergy = false;
+        for (let i = 0; i < bins.length && i < 128; i++) {
+          if (Number(bins[i]) > 5e-3) {
+            hasEnergy = true;
+            break;
+          }
+        }
+        if (hasEnergy) {
+          audioWakePending = true;
+          syncLoop();
+          scheduleDraw();
+        }
+      },
       setPlaybackState(nextPlaying, nextPaused) {
         if (playing === nextPlaying && paused === nextPaused) return;
         playing = nextPlaying;
@@ -2271,7 +2686,7 @@ void main() {
         scheduleDraw();
       },
       updateSettings(patch) {
-        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash;
+        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.showEqualizer !== void 0 && patch.showEqualizer !== settings.showEqualizer || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseReactivity !== void 0 && patch.mouseReactivity !== settings.mouseReactivity;
         const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
         Object.assign(settings, patch);
         if (settings.transitionStyle === "none") {
@@ -2367,7 +2782,9 @@ void main() {
     ["saturation", 200],
     ["bloom", 150],
     ["fisheye", 100],
-    ["vhs", 100]
+    ["vhs", 100],
+    ["audioReactivity", 150],
+    ["mouseReactivity", 150]
   ];
   function bindAsciiControls(renderer, stage, initial) {
     const current = { ...initial };
@@ -2381,7 +2798,10 @@ void main() {
       saturation: requireEl("#ctl-saturation-val"),
       bloom: requireEl("#ctl-bloom-val"),
       fisheye: requireEl("#ctl-fisheye-val"),
-      vhs: requireEl("#ctl-vhs-val")
+      vhs: requireEl("#ctl-vhs-val"),
+      audioReactivity: requireEl("#ctl-audioReactivity-val"),
+      showEqualizer: requireEl("#ctl-showEqualizer-val"),
+      mouseReactivity: requireEl("#ctl-mouseReactivity-val")
     };
     function syncReadouts() {
       readouts.captionStyle.textContent = current.captionStyle;
@@ -2394,6 +2814,9 @@ void main() {
       readouts.bloom.textContent = current.bloom.toFixed(2);
       readouts.fisheye.textContent = current.fisheye.toFixed(2);
       readouts.vhs.textContent = current.vhs.toFixed(2);
+      readouts.audioReactivity.textContent = current.audioReactivity.toFixed(2);
+      readouts.showEqualizer.textContent = String(current.showEqualizer);
+      readouts.mouseReactivity.textContent = current.mouseReactivity.toFixed(2);
     }
     stage.dataset.debug = "false";
     syncReadouts();
@@ -2425,6 +2848,10 @@ void main() {
         const caption = props.captionStyle?.value;
         if (typeof caption === "string" && CAPTION_STYLES.includes(caption)) {
           patch.captionStyle = caption;
+        }
+        const equalizer = props.showEqualizer?.value;
+        if (typeof equalizer === "boolean") {
+          patch.showEqualizer = equalizer;
         }
         const debug = props.showDebug?.value;
         if (typeof debug === "boolean") {
@@ -2469,6 +2896,7 @@ void main() {
       textColor: requireEl("#dbg-text"),
       highContrastColor: requireEl("#dbg-high-contrast"),
       timeline: requireEl("#dbg-timeline"),
+      audio: requireEl("#dbg-audio"),
       localRes: requireEl("#dbg-local-res"),
       localDominant: requireEl("#dbg-local-dominant"),
       events: requireEl("#dbg-events")
@@ -2481,6 +2909,9 @@ void main() {
       },
       onExposureChange: (exposure) => {
         exposureReadout.textContent = exposure ? `${exposure.low.toFixed(2)} \u2013 ${exposure.high.toFixed(2)}` : "\u2014";
+      },
+      onAudioChange: (audio) => {
+        debug.audio.textContent = audio.active ? `B:${audio.bass.toFixed(2)} M:${audio.mid.toFixed(2)} T:${audio.treble.toFixed(2)} K:${audio.beat.toFixed(2)}` : "silent";
       }
     });
     bindAsciiControls(ascii, stage, DEFAULT_ASCII_SETTINGS);
@@ -2658,12 +3089,16 @@ void main() {
       pushTimeline(state2, now);
       syncTimelineLoop(state2);
     }
-    return { render };
+    return {
+      render,
+      onAudio: (bins) => ascii.setAudioSamples(bins)
+    };
   }
 
   // src/main.ts
   var state = createInitialState();
   var ui = createUI();
   registerMediaListeners(state, () => ui.render(state));
+  registerAudioListener((bins) => ui.onAudio(bins));
   ui.render(state);
 })();

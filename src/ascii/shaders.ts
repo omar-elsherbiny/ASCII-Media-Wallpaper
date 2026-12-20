@@ -58,6 +58,17 @@ uniform vec3 u_washC;
 uniform float u_washStrength;
 uniform vec3 u_bg;
 
+// Part 3: live audio & mouse interactivity
+uniform float u_audioBass;
+uniform float u_audioMid;
+uniform float u_audioTreble;
+uniform float u_audioBeat;
+uniform float u_audioStrength;
+uniform float u_audioTime;
+uniform vec2 u_mousePx;         // bottom-up physical pixel position
+uniform float u_mouseActive;    // 0..1 scaled by mouseReactivity
+uniform float u_mouseSpeed;     // smoothed cursor speed
+
 out vec4 outColor;
 
 const vec3 LUMA = vec3(0.2126, 0.7152, 0.0722);
@@ -91,28 +102,61 @@ vec3 applySat(vec3 c) {
   return clamp(mix(vec3(dot(c, LUMA)), c, u_saturation), 0.0, 1.0);
 }
 
+float mouseRadiusPx() {
+  return max(110.0, min(u_resolution.x, u_resolution.y) * 0.16);
+}
+
+float mouseSpotAt(vec2 px) {
+  if (u_mouseActive <= 0.001) return 0.0;
+  float r = mouseRadiusPx();
+  vec2 d = px - u_mousePx;
+  return exp(-dot(d, d) / (r * r * 0.42)) * clamp(u_mouseActive, 0.0, 1.5);
+}
+
+vec2 cursorRepelDelta(vec2 cellCenterPx) {
+  if (u_mouseActive <= 0.001) return vec2(0.0);
+  float r = mouseRadiusPx();
+  vec2 diff = cellCenterPx - u_mousePx;
+  float dist = length(diff);
+  if (dist >= r || dist < 0.5) return vec2(0.0);
+  float falloff = smoothstep(r, 0.0, dist);
+  float pushCells = (1.8 + min(1.4, u_mouseSpeed * 0.6)) * u_mouseActive;
+  vec2 dir = diff / dist;
+  return dir * (falloff * falloff * pushCells);
+}
+
 vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
-  if (u_washStrength <= 0.001) return u_bg;
+  float breathe = 1.0 + (u_audioMid * 0.36 + u_audioBass * 0.22) * u_audioStrength;
+  float effStrength = u_washStrength * breathe;
+  vec3 bgOut = u_bg;
+  if (effStrength > 0.001) {
+    vec2 centerUv = u_hasImage == 1
+      ? (vec2(u_coverOrigin) + 0.5 * vec2(u_coverSize)) / u_resolution
+      : (u_hasPrev == 1
+          ? (vec2(u_prevOrigin) + 0.5 * vec2(u_prevSize)) / u_resolution
+          : vec2(0.5));
+    float aspect = u_resolution.x / max(1.0, u_resolution.y);
+    vec2 p = (uv - centerUv) * vec2(aspect, 1.0);
 
-  vec2 centerUv = u_hasImage == 1
-    ? (vec2(u_coverOrigin) + 0.5 * vec2(u_coverSize)) / u_resolution
-    : (u_hasPrev == 1
-        ? (vec2(u_prevOrigin) + 0.5 * vec2(u_prevSize)) / u_resolution
-        : vec2(0.5));
-  float aspect = u_resolution.x / max(1.0, u_resolution.y);
-  vec2 p = (uv - centerUv) * vec2(aspect, 1.0);
+    vec2 dA = p - vec2(-0.22,  0.14);
+    vec2 dB = p - vec2( 0.24, -0.16);
+    float gA = exp(-dot(dA, dA) * 1.9);
+    float gB = exp(-dot(dB, dB) * 2.1);
+    float gC = exp(-dot(p, p) * 1.05);
 
-  vec2 dA = p - vec2(-0.22,  0.14);
-  vec2 dB = p - vec2( 0.24, -0.16);
-  float gA = exp(-dot(dA, dA) * 1.9);
-  float gB = exp(-dot(dB, dB) * 2.1);
-  float gC = exp(-dot(p, p) * 1.05);
+    vec3 washRgb = (u_washA * gA * 0.56 + u_washB * gB * 0.52 + u_washC * gC * 0.40) * effStrength;
+    washRgb = mix(vec3(dot(washRgb, LUMA)), washRgb, min(u_saturation, 1.35));
 
-  vec3 washRgb = (u_washA * gA * 0.56 + u_washB * gB * 0.52 + u_washC * gC * 0.40) * u_washStrength;
-  washRgb = mix(vec3(dot(washRgb, LUMA)), washRgb, min(u_saturation, 1.35));
+    float lsbDither = (hash12(fragPx) - 0.5) / 255.0;
+    bgOut = clamp(u_bg + washRgb * 0.26 + lsbDither, 0.0, 1.0);
+  }
 
-  float lsbDither = (hash12(fragPx) - 0.5) / 255.0;
-  return clamp(u_bg + washRgb * 0.26 + lsbDither, 0.0, 1.0);
+  float spot = mouseSpotAt(fragPx);
+  if (spot > 0.001) {
+    vec3 halo = mix(vec3(0.05, 0.08, 0.13), u_washA * 0.14, clamp(u_washStrength, 0.0, 1.0));
+    bgOut = clamp(bgOut + applySat(halo) * spot * 0.55, 0.0, 1.0);
+  }
+  return bgOut;
 }
 
 vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
@@ -120,11 +164,17 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
 
   ivec2 cell = px / u_cell;
   ivec2 inCell = px - cell * u_cell;
+  vec2 cellCenterPx = (vec2(cell) + 0.5) * vec2(u_cell);
+  vec2 repel = cursorRepelDelta(cellCenterPx);
+  float spot = mouseSpotAt(cellCenterPx);
+  float audioBoost = u_audioBass * u_audioStrength;
 
   if (u_idleMode == 2) {
     // Matrix Rain: two falling phosphor green glyph streams per column using active atlas.
     float totalRows = max(1.0, u_resolution.y / float(u_cell.y));
-    float row = totalRows - 1.0 - float(cell.y);
+    vec2 sampleCell = vec2(cell) - repel;
+    float colIdx = round(sampleCell.x);
+    float row = totalRows - 1.0 - sampleCell.y;
     float span = totalRows + 28.0;
 
     float bestIntensity = 0.0;
@@ -133,23 +183,23 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
 
     for (int s = 0; s < 2; s++) {
       float fs = float(s);
-      float colSeed = hash12(vec2(float(cell.x), 7.31 + fs * 19.7));
+      float colSeed = hash12(vec2(colIdx, 7.31 + fs * 19.7));
       float speed = (4.2 + colSeed * 6.8) * (s == 0 ? 1.0 : 0.72);
-      float offset = hash12(vec2(float(cell.x) + fs * 31.0, 2.17)) * span;
+      float offset = hash12(vec2(colIdx + fs * 31.0, 2.17)) * span;
       float head = mod(u_idleTime * speed + offset, span) - 4.0;
-      float len = 10.0 + hash12(vec2(float(cell.x), 3.1 + fs * 11.3)) * 16.0;
+      float len = 10.0 + hash12(vec2(colIdx, 3.1 + fs * 11.3)) * 16.0;
       float dist = head - row;
 
       if (dist >= 0.0 && dist < len) {
         float tail = pow(1.0 - dist / len, 1.85);
         float isHead = step(dist, 1.15);
         float streamWeight = s == 0 ? 0.68 : 0.36;
-        float strength = tail * streamWeight + isHead * 0.34;
+        float strength = tail * streamWeight + isHead * (0.34 + audioBoost * 0.25);
         if (strength > bestIntensity) {
           bestIntensity = strength;
           bestHead = isHead;
-          float phase = floor(u_idleTime * (1.6 + colSeed * 2.2) + hash12(vec2(float(cell.x), row)) * 11.0);
-          bestHash = hash12(vec2(float(cell.x) + phase * 0.37, row + fs * 5.0));
+          float phase = floor(u_idleTime * (1.6 + colSeed * 2.2) + hash12(vec2(colIdx, floor(row))) * 11.0);
+          bestHash = hash12(vec2(colIdx + phase * 0.37, floor(row) + fs * 5.0));
         }
       }
     }
@@ -169,21 +219,22 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
 
     vec3 tailGreen = vec3(0.09, 0.84, 0.36);
     vec3 headWhiteGreen = vec3(0.82, 1.0, 0.88);
-    vec3 ink = applySat(mix(tailGreen, headWhiteGreen, bestHead));
-    return mix(baseBg, ink, clamp(cov * bestIntensity * u_idleAlpha, 0.0, 1.0));
+    vec3 ink = applySat(mix(tailGreen, headWhiteGreen, min(1.0, bestHead + spot * 0.55)));
+    ink = clamp(ink * (1.0 + spot * 0.38 + audioBoost * 0.22), 0.0, 1.0);
+    return mix(baseBg, ink, clamp(cov * (bestIntensity + spot * 0.2) * u_idleAlpha, 0.0, 1.0));
   }
 
   // u_idleMode == 3: ASCII Waves — slow drifting cool phosphor white-blue contour waves.
-  vec2 gp = (vec2(cell) * vec2(u_cell)) / u_resolution;
+  vec2 gp = ((vec2(cell) - repel) * vec2(u_cell)) / u_resolution;
   float aspect = u_resolution.x / max(1.0, u_resolution.y);
   vec2 ap = (gp - 0.5) * vec2(aspect, 1.0);
 
   float w1 = sin(ap.x * 5.0 + u_idleTime * 0.42 + cos(ap.y * 3.2 - u_idleTime * 0.25));
   float w2 = cos(ap.y * 6.0 - u_idleTime * 0.34 + sin(ap.x * 3.9 + u_idleTime * 0.20));
   float w3 = sin((ap.x + ap.y) * 3.6 + u_idleTime * 0.29);
-  float field = clamp((w1 + w2 * 0.85 + w3 * 0.65) * 0.22 + 0.42, 0.0, 1.0);
+  float field = clamp((w1 + w2 * 0.85 + w3 * 0.65) * 0.22 + 0.42 + audioBoost * 0.14, 0.0, 1.0);
   float rad = 1.0 - smoothstep(0.22, 1.08, length(ap)) * 0.48;
-  float amp = smoothstep(0.16, 0.88, field) * rad;
+  float amp = clamp(smoothstep(0.16, 0.88, field) * rad + spot * 0.14, 0.0, 1.0);
 
   if (amp <= 0.01) return baseBg;
 
@@ -197,6 +248,7 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
   ).a;
 
   vec3 waveInk = applySat(mix(vec3(0.16, 0.36, 0.74), vec3(0.76, 0.90, 1.0), amp));
+  waveInk = clamp(waveInk * (1.0 + spot * 0.38 + audioBoost * 0.22), 0.0, 1.0);
   return mix(baseBg, waveInk, clamp(cov * (0.24 + 0.42 * amp) * u_idleAlpha, 0.0, 1.0));
 }
 
@@ -223,7 +275,11 @@ vec4 evalCover(
   ivec2 localPx = px - origin;
   ivec2 cell = localPx / u_cell;
   ivec2 inCell = localPx - cell * u_cell;
+  vec2 cellCenterPx = vec2(origin) + (vec2(cell) + 0.5) * vec2(u_cell);
+  vec2 repel = cursorRepelDelta(cellCenterPx);
+  float spot = mouseSpotAt(cellCenterPx);
   vec2 cellTop = vec2(float(cell.x), grid.y - 1.0 - float(cell.y));
+  cellTop = clamp(cellTop + vec2(-repel.x, repel.y), vec2(0.0), max(vec2(0.0), grid - 1.0));
 
   float lod = max(0.0, log2(max(imgSize.x / grid.x, imgSize.y / grid.y)) - 0.5);
   vec3 c = sampleCell(tex, cellTop, grid, lod);
@@ -241,11 +297,27 @@ vec4 evalCover(
     float a = pow(l, u_contrast);
     float b = pow(1.0 - l, u_contrast);
     l = a / (a + b);
+    // Bass Density Breathe: gently thickens lit glyphs on kicks without lifting black margins.
+    l = clamp(l + u_audioBass * 0.14 * u_audioStrength, 0.0, 1.0);
+  }
+  if (spot > 0.001) {
+    l = clamp(l + 0.12 * spot * smoothstep(0.0, 0.12, l + 0.03), 0.0, 1.0);
   }
 
   float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
   float steps = float(max(1, u_glyphCount - 1));
   int idx = clamp(int(floor(l * steps + 0.5 + (bayer - 0.5) * DITHER_STRENGTH)), 0, u_glyphCount - 1);
+
+  float shimmerBoost = 0.0;
+  if (u_audioTreble * u_audioStrength > 0.04 && l > 0.14 && u_glyphCount > 2) {
+    float sTick = floor(u_audioTime * 18.0);
+    float sRand = hash12(vec2(cell) + sTick * 0.83);
+    float gate = (0.02 + 0.06 * u_audioTreble) * u_audioStrength;
+    if (sRand < gate) {
+      idx = min(u_glyphCount - 1, idx + 1 + (sRand < gate * 0.35 ? 1 : 0));
+      shimmerBoost = 0.24 * u_audioTreble * u_audioStrength;
+    }
+  }
 
   float flashTint = 0.0;
   if (scrambleMix > 0.01 && u_glyphCount > 1) {
@@ -268,6 +340,12 @@ vec4 evalCover(
   float m = max(max(ink.r, ink.g), ink.b);
   vec3 hue = m > 0.001 ? ink / m : vec3(1.0);
   ink = hue * mix(m, 1.0, LIFT * smoothstep(0.0, 0.85, l));
+  if (spot > 0.001) {
+    ink = mix(ink, min(ink * 1.38 + vec3(0.08), vec3(1.0)), min(1.0, spot * 0.72));
+  }
+  if (shimmerBoost > 0.001) {
+    ink = clamp(ink + vec3(shimmerBoost), 0.0, 1.0);
+  }
   if (flashTint > 0.001) {
     ink = mix(ink, applySat(vec3(0.75, 0.94, 1.0)), flashTint * 0.55);
   }

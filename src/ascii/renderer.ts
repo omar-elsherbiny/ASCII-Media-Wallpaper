@@ -1,3 +1,5 @@
+import { AudioFrame, createAudioAnalyzer } from '../audio';
+import { bindMouseListeners, createMouseTracker, MouseFrame } from '../mouse';
 import { buildAtlas, GlyphAtlas } from './atlas';
 import {
   AsciiSettings,
@@ -37,12 +39,14 @@ const IDLE_PROMPT_FRAME_MS = 250; // 4 Hz for standby Terminal Prompt without VH
 export interface AsciiRendererOptions {
   onGridChange?: (grid: Grid | null) => void;
   onExposureChange?: (exposure: Exposure | null) => void;
+  onAudioChange?: (audio: AudioFrame) => void;
 }
 
 export interface AsciiRenderer {
   setImage(img: HTMLImageElement): void;
   setPalette(dominant: string | null, palette: string[], fallbacks?: string[]): void;
   setHud(hud: Omit<HudState, 'swatches' | 'accent'>): void;
+  setAudioSamples(bins: ArrayLike<number>): void;
   setPlaybackState(playing: boolean, paused: boolean): void;
   setDebugOpen(open: boolean): void;
   updateSettings(patch: Partial<AsciiSettings>): void;
@@ -54,6 +58,7 @@ const NOOP_RENDERER: AsciiRenderer = {
   setImage() {},
   setPalette() {},
   setHud() {},
+  setAudioSamples() {},
   setPlaybackState() {},
   setDebugOpen() {},
   updateSettings() {},
@@ -90,13 +95,16 @@ const ASCII_UNIFORMS = [
   'u_transMode', 'u_transProgress', 'u_transKind', 'u_transSeed',
   'u_idleMode', 'u_idleTime', 'u_idleAlpha',
   'u_washA', 'u_washB', 'u_washC', 'u_washStrength', 'u_bg',
+  'u_audioBass', 'u_audioMid', 'u_audioTreble', 'u_audioBeat', 'u_audioStrength', 'u_audioTime',
+  'u_mousePx', 'u_mouseActive', 'u_mouseSpeed',
 ] as const;
 
 const BLOOM_UNIFORMS = ['u_tex', 'u_hud', 'u_outSize', 'u_dir', 'u_extract'] as const;
 
 const COMP_UNIFORMS = [
   'u_ascii', 'u_hud', 'u_bloom', 'u_resolution', 'u_time', 'u_bloomStrength',
-  'u_fisheye', 'u_vhs', 'u_bg', 'u_audioBass', 'u_audioEnergy', 'u_mouse',
+  'u_fisheye', 'u_vhs', 'u_bg', 'u_audioBass', 'u_audioEnergy',
+  'u_audioBeat', 'u_audioStrength', 'u_mouse',
 ] as const;
 
 interface ProgramBundle<K extends string> {
@@ -364,6 +372,15 @@ export function createAsciiRenderer(
   let lastDrawnMs = 0;
   let lastTimeSec = 0;
   let idleTimeSec = 0;
+  let audioTimeSec = 0;
+  let lastAudioUiMs = 0;
+
+  const audioAnalyzer = createAudioAnalyzer();
+  const mouseTracker = createMouseTracker();
+  let audioFrame: AudioFrame = audioAnalyzer.step(0.016);
+  let mouseFrame: MouseFrame = mouseTracker.step(performance.now(), 0.016);
+  let audioWakePending = false;
+  let mouseWakePending = false;
 
   function dpr(): number {
     return window.devicePixelRatio || 1;
@@ -477,8 +494,15 @@ export function createAsciiRenderer(
     sizeTarget(gl, res.fboBloomB, bw, bh);
 
     const rightReserve = debugOpen ? Math.round(DOCK_RESERVED_CSS_PX * ratio) : 0;
-    const captionReserve =
-      settings.captionStyle !== 'off' ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
+    const baseCap =
+      settings.captionStyle !== 'off'
+        ? settings.showEqualizer
+          ? 56
+          : CAPTION_RESERVED_CSS_PX
+        : settings.showEqualizer
+          ? 28
+          : 0;
+    const captionReserve = Math.round(baseCap * ratio);
 
     const prevRect =
       hasPrev && prevW > 0 && prevH > 0
@@ -565,6 +589,9 @@ export function createAsciiRenderer(
         promptCursorOn: cursorOn,
         clock24: formatClock24(new Date()),
         rightReservePx: rightReserve,
+        showEqualizer: settings.showEqualizer,
+        audioBars: audioFrame.bars,
+        audioActive: audioFrame.active,
       }
     );
     if (repainted || hudTexDirty) {
@@ -657,6 +684,18 @@ export function createAsciiRenderer(
     gl.uniform1f(u.u_washStrength, currentWashStrength);
     gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
 
+    const effAudio = settings.audioReactivity;
+    const effMouse = mouseFrame.active * settings.mouseReactivity;
+    gl.uniform1f(u.u_audioBass, audioFrame.bass);
+    gl.uniform1f(u.u_audioMid, audioFrame.mid);
+    gl.uniform1f(u.u_audioTreble, audioFrame.treble);
+    gl.uniform1f(u.u_audioBeat, audioFrame.beat);
+    gl.uniform1f(u.u_audioStrength, effAudio);
+    gl.uniform1f(u.u_audioTime, audioTimeSec);
+    gl.uniform2f(u.u_mousePx, mouseFrame.x * w, (1 - mouseFrame.y) * h);
+    gl.uniform1f(u.u_mouseActive, effMouse);
+    gl.uniform1f(u.u_mouseSpeed, mouseFrame.speed);
+
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     sceneDirty = false;
     bloomDirty = true;
@@ -717,9 +756,15 @@ export function createAsciiRenderer(
     gl.uniform1f(u.u_fisheye, settings.fisheye);
     gl.uniform1f(u.u_vhs, settings.vhs);
     gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
-    gl.uniform1f(u.u_audioBass, 0);
-    gl.uniform1f(u.u_audioEnergy, 0);
-    gl.uniform2f(u.u_mouse, 0, 0);
+    gl.uniform1f(u.u_audioBass, audioFrame.bass);
+    gl.uniform1f(u.u_audioEnergy, audioFrame.energy);
+    gl.uniform1f(u.u_audioBeat, audioFrame.beat);
+    gl.uniform1f(u.u_audioStrength, settings.audioReactivity);
+    gl.uniform2f(
+      u.u_mouse,
+      (mouseFrame.x * 2 - 1) * mouseFrame.active * settings.mouseReactivity,
+      ((1 - mouseFrame.y) * 2 - 1) * mouseFrame.active * settings.mouseReactivity
+    );
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
@@ -764,12 +809,39 @@ export function createAsciiRenderer(
     const dtSec = Math.min(0.25, Math.max(0, (now - lastTickMs) / 1000));
     lastTickMs = now;
 
-    if ((playing && image && settings.vhs > 0) || transActive || (!image && settings.idleMode !== 'off' && settings.vhs > 0)) {
+    const prevAudioActive = audioFrame.active;
+    const prevMouseActive = mouseFrame.active > 0;
+    audioFrame = audioAnalyzer.step(dtSec);
+    mouseFrame = mouseTracker.step(now, dtSec);
+    if (audioFrame.active) audioWakePending = false;
+    if (mouseFrame.active > 0) mouseWakePending = false;
+
+    if (options.onAudioChange && now - lastAudioUiMs >= 120) {
+      lastAudioUiMs = now;
+      options.onAudioChange(audioFrame);
+    }
+
+    const liveAudio = audioFrame.active && settings.audioReactivity > 0;
+    const liveMouse = mouseFrame.active > 0 && settings.mouseReactivity > 0;
+    if (liveAudio) {
+      audioTimeSec = (audioTimeSec + dtSec) % 3600;
+    }
+    if (liveAudio || liveMouse || prevAudioActive !== audioFrame.active || prevMouseActive !== (mouseFrame.active > 0)) {
+      sceneDirty = true;
+    }
+
+    if (
+      (playing && image && settings.vhs > 0) ||
+      transActive ||
+      liveAudio ||
+      (!image && settings.idleMode !== 'off' && settings.vhs > 0)
+    ) {
       lastTimeSec = (lastTimeSec + dtSec) % 3600;
     }
     if (!image || (transActive && (transKind === 1 || transKind === 2))) {
       if (settings.idleMode === 'matrix' || settings.idleMode === 'waves') {
-        idleTimeSec = (idleTimeSec + dtSec) % 3600;
+        const speedBoost = 1 + (liveAudio ? audioFrame.energy * 1.15 * settings.audioReactivity : 0);
+        idleTimeSec = (idleTimeSec + dtSec * speedBoost) % 3600;
         sceneDirty = true;
       }
     }
@@ -820,20 +892,35 @@ export function createAsciiRenderer(
 
   function shouldAnimate(): boolean {
     if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning) return true;
+    if (
+      (audioFrame.active || audioWakePending) &&
+      (settings.audioReactivity > 0 || settings.showEqualizer)
+    ) {
+      return true;
+    }
+    if ((mouseFrame.active > 0 || mouseWakePending) && settings.mouseReactivity > 0) {
+      return true;
+    }
     if (Boolean(image) && playing && settings.vhs > 0) return true;
     if (!image && settings.idleMode !== 'off') return true;
     return false;
   }
 
   function getMinFrameGapMs(): number {
+    const liveAudio =
+      (audioFrame.active || audioWakePending) &&
+      (settings.audioReactivity > 0 || settings.showEqualizer);
+    const liveMouse = (mouseFrame.active > 0 || mouseWakePending) && settings.mouseReactivity > 0;
     if (
       transActive ||
       captionTypeActive ||
       washTransitioning ||
       coverAlphaTransitioning ||
+      liveAudio ||
+      liveMouse ||
       (Boolean(image) && playing)
     ) {
-      return 0; // Full 60 fps during transitions, typewriter, pause/wash fade, and active playback
+      return 0; // Full 60 fps during transitions, typewriter, fade, live audio/mouse, and playback
     }
     if (!image && settings.idleMode === 'prompt' && settings.vhs <= 0) {
       return IDLE_PROMPT_FRAME_MS;
@@ -906,6 +993,13 @@ export function createAsciiRenderer(
     sceneDirty = true;
     bloomDirty = true;
     uploadImage();
+    scheduleDraw();
+  });
+
+  bindMouseListeners(mouseTracker, () => {
+    if (settings.mouseReactivity <= 0) return;
+    mouseWakePending = true;
+    sceneDirty = true;
     scheduleDraw();
   });
 
@@ -989,6 +1083,23 @@ export function createAsciiRenderer(
       scheduleDraw();
     },
 
+    setAudioSamples(bins) {
+      if (settings.audioReactivity <= 0 && !settings.showEqualizer) return;
+      audioAnalyzer.ingest(bins);
+      let hasEnergy = false;
+      for (let i = 0; i < bins.length && i < 128; i++) {
+        if (Number(bins[i]) > 0.005) {
+          hasEnergy = true;
+          break;
+        }
+      }
+      if (hasEnergy) {
+        audioWakePending = true;
+        syncLoop();
+        scheduleDraw();
+      }
+    },
+
     setPlaybackState(nextPlaying, nextPaused) {
       if (playing === nextPlaying && paused === nextPaused) return;
       playing = nextPlaying;
@@ -1016,7 +1127,10 @@ export function createAsciiRenderer(
         (patch.rampStyle !== undefined && patch.rampStyle !== settings.rampStyle) ||
         (patch.idleMode !== undefined && patch.idleMode !== settings.idleMode) ||
         (patch.captionStyle !== undefined && patch.captionStyle !== settings.captionStyle) ||
-        (patch.ambientWash !== undefined && patch.ambientWash !== settings.ambientWash);
+        (patch.ambientWash !== undefined && patch.ambientWash !== settings.ambientWash) ||
+        (patch.showEqualizer !== undefined && patch.showEqualizer !== settings.showEqualizer) ||
+        (patch.audioReactivity !== undefined && patch.audioReactivity !== settings.audioReactivity) ||
+        (patch.mouseReactivity !== undefined && patch.mouseReactivity !== settings.mouseReactivity);
       const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
 
       Object.assign(settings, patch);

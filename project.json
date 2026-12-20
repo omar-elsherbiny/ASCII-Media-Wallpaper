@@ -1,6 +1,7 @@
 {
 	"file": "index.html",
 	"general": {
+		"supportsaudioprocessing": true,
 		"properties": {
 			"showDebug": {
 				"order": 0,
@@ -113,8 +114,32 @@
 				"max": 100,
 				"editable": true
 			},
-			"schemecolor": {
+			"audioReactivity": {
 				"order": 11,
+				"text": "Audio Reactivity (%)",
+				"type": "slider",
+				"value": 75,
+				"min": 0,
+				"max": 150,
+				"editable": true
+			},
+			"showEqualizer": {
+				"order": 12,
+				"text": "Audio Equalizer Strip",
+				"type": "bool",
+				"value": false
+			},
+			"mouseReactivity": {
+				"order": 13,
+				"text": "Mouse Reactivity (%)",
+				"type": "slider",
+				"value": 75,
+				"min": 0,
+				"max": 150,
+				"editable": true
+			},
+			"schemecolor": {
+				"order": 14,
 				"text": "ui_browse_properties_scheme_color",
 				"type": "color",
 				"value": "0 0 0"
