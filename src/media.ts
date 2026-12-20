@@ -7,8 +7,6 @@ import type {
   WallpaperMediaTimelineEvent,
 } from './wallpaper';
 
-const MAX_DEBUG_EVENTS = 6;
-
 function mapPlaybackState(rawState: number | undefined): PlaybackState {
   const api = window.wallpaperMediaIntegration;
   if (!api) return 'stopped';
@@ -21,15 +19,6 @@ function asString(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
-function pushDebugEvent(state: MediaState, line: string): void {
-  const d = new Date();
-  const stamp = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}:${String(d.getSeconds()).padStart(2, '0')}.${Math.floor(d.getMilliseconds() / 100)}`;
-  state.debugEvents.unshift(`${stamp} ${line}`);
-  if (state.debugEvents.length > MAX_DEBUG_EVENTS) {
-    state.debugEvents.length = MAX_DEBUG_EVENTS;
-  }
-}
-
 // Wallpaper Engine requires synchronous listener registration during initial page load.
 export function registerMediaListeners(
   state: MediaState,
@@ -38,7 +27,6 @@ export function registerMediaListeners(
   function onStatus(event: WallpaperMediaStatusEvent): void {
     const enabled = Boolean(event?.enabled);
     state.status.enabled = enabled;
-    pushDebugEvent(state, `status=${enabled}`);
     if (!enabled) clearTrackState(state);
     onChange();
   }
@@ -57,7 +45,6 @@ export function registerMediaListeners(
     state.properties.albumArtist = asString(event.albumArtist);
     state.properties.genres = asString(event.genres);
     state.properties.contentType = asString(event.contentType);
-    pushDebugEvent(state, `props="${state.properties.title || '—'}"`);
     onChange();
   }
 
@@ -83,7 +70,6 @@ export function registerMediaListeners(
 
     state.playback.rawState = raw;
     state.playback.state = next;
-    pushDebugEvent(state, `play=${next}(${raw ?? 'null'})`);
 
     if (next === 'stopped') clearTrackState(state);
     onChange();
@@ -98,10 +84,6 @@ export function registerMediaListeners(
     state.thumbnail.tertiaryColor = asString(event.tertiaryColor);
     state.thumbnail.textColor = asString(event.textColor);
     state.thumbnail.highContrastColor = asString(event.highContrastColor);
-    pushDebugEvent(
-      state,
-      state.thumbnail.src ? `thumb=${state.thumbnail.src.length}c` : 'thumb=empty'
-    );
 
     if (!state.thumbnail.src) {
       state.local.naturalWidth = 0;
@@ -139,10 +121,6 @@ export function registerMediaListeners(
     state.timeline.audioStalled = false;
     state.timeline.frozenPosition = nextPos;
     state.timeline.lastAudioAt = now;
-    pushDebugEvent(
-      state,
-      `time=${state.timeline.position.toFixed(1)}/${state.timeline.duration.toFixed(1)}${repeatedSame ? ' [stall]' : ''}`
-    );
     onChange();
   }
 

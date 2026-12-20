@@ -5,7 +5,7 @@ import type { Rgb01 } from './math';
 
 export type AsciiRampStyle = 'code' | 'classic' | 'minimal' | 'blocks' | 'katakana' | 'binary';
 
-export type CaptionStyle = 'off' | 'text' | 'swatches' | 'bar' | 'eqbar';
+export type CaptionStyle = 'off' | 'percent' | 'bar';
 
 export type TransitionStyle = 'none' | 'scanline' | 'beam' | 'signal';
 
@@ -22,8 +22,12 @@ export interface AsciiSettings {
   transitionStyle: TransitionStyle;
   /** Full-screen CRT animation when no media is playing. */
   idleMode: IdleMode;
-  /** In-universe track caption layout beneath the ASCII art. */
+  /** In-universe track caption mode beneath the ASCII art. */
   captionStyle: CaptionStyle;
+  /** Show ColorThief palette swatches in the track caption. */
+  showCaptionSwatches: boolean;
+  /** Show 4-band inline audio equalizer in the track caption. */
+  showCaptionEq: boolean;
   /** Global ColorThief ambient phosphor wash strength (0 = off, 0.75 = default, up to 1.5). */
   ambientWash: number;
   /** Phosphor bloom strength (0 = off, 0.55 = default, up to 1.5). */
@@ -48,7 +52,9 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   rampStyle: 'code',
   transitionStyle: 'scanline',
   idleMode: 'prompt',
-  captionStyle: 'swatches',
+  captionStyle: 'percent',
+  showCaptionSwatches: true,
+  showCaptionEq: false,
   ambientWash: 0.75,
   bloom: 0.55,
   fisheye: 0.22,

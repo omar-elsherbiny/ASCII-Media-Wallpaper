@@ -7,7 +7,6 @@ import type {
 } from './ascii/config';
 import { parseWeColor } from './ascii/math';
 import type { AsciiRenderer } from './ascii/renderer';
-import { requireEl } from './dom';
 
 const RAMP_STYLES: readonly AsciiRampStyle[] = [
   'code',
@@ -24,7 +23,7 @@ const TRANSITION_STYLES: readonly TransitionStyle[] = [
   'signal',
 ];
 const IDLE_MODES: readonly IdleMode[] = ['off', 'prompt', 'torus', 'scope', 'static'];
-const CAPTION_STYLES: readonly CaptionStyle[] = ['off', 'text', 'swatches', 'bar', 'eqbar'];
+const CAPTION_STYLES: readonly CaptionStyle[] = ['off', 'percent', 'bar'];
 
 const PCT_SLIDERS = [
   ['ambientWash', 150],
@@ -35,53 +34,18 @@ const PCT_SLIDERS = [
   ['audioReactivity', 150],
 ] as const;
 
+const BOOL_TOGGLES = [
+  'showCaptionSwatches',
+  'showCaptionEq',
+  'showAlbumTitle',
+  'mouseSpotlight',
+] as const;
+
 /**
- * Wallpaper Engine sidebar properties (project.json) -> renderer and page layout.
+ * Wallpaper Engine sidebar properties (project.json) -> renderer settings.
  * Never add <select> or <input> elements to index.html: they crash Wallpaper Engine's browser.
  */
-export function bindAsciiControls(
-  renderer: AsciiRenderer,
-  stage: HTMLElement,
-  initial: AsciiSettings
-): void {
-  const current: AsciiSettings = { ...initial };
-  const readouts = {
-    captionStyle: requireEl<HTMLElement>('#ctl-captionStyle-val'),
-    ambientWash: requireEl<HTMLElement>('#ctl-ambientWash-val'),
-    rampStyle: requireEl<HTMLElement>('#ctl-rampStyle-val'),
-    transitionStyle: requireEl<HTMLElement>('#ctl-transitionStyle-val'),
-    idleMode: requireEl<HTMLElement>('#ctl-idleMode-val'),
-    cellSize: requireEl<HTMLElement>('#ctl-cellSize-val'),
-    saturation: requireEl<HTMLElement>('#ctl-saturation-val'),
-    bloom: requireEl<HTMLElement>('#ctl-bloom-val'),
-    fisheye: requireEl<HTMLElement>('#ctl-fisheye-val'),
-    vhs: requireEl<HTMLElement>('#ctl-vhs-val'),
-    audioReactivity: requireEl<HTMLElement>('#ctl-audioReactivity-val'),
-    mouseSpotlight: requireEl<HTMLElement>('#ctl-mouseSpotlight-val'),
-    showAlbumTitle: requireEl<HTMLElement>('#ctl-showAlbumTitle-val'),
-    idleColor: requireEl<HTMLElement>('#ctl-idleColor-val'),
-  };
-
-  function syncReadouts(): void {
-    readouts.captionStyle.textContent = current.captionStyle;
-    readouts.ambientWash.textContent = current.ambientWash.toFixed(2);
-    readouts.rampStyle.textContent = current.rampStyle;
-    readouts.transitionStyle.textContent = current.transitionStyle;
-    readouts.idleMode.textContent = current.idleMode;
-    readouts.cellSize.textContent = String(current.cellSize);
-    readouts.saturation.textContent = current.saturation.toFixed(2);
-    readouts.bloom.textContent = current.bloom.toFixed(2);
-    readouts.fisheye.textContent = current.fisheye.toFixed(2);
-    readouts.vhs.textContent = current.vhs.toFixed(2);
-    readouts.audioReactivity.textContent = current.audioReactivity.toFixed(2);
-    readouts.mouseSpotlight.textContent = String(current.mouseSpotlight);
-    readouts.showAlbumTitle.textContent = String(current.showAlbumTitle);
-    readouts.idleColor.textContent = current.idleColor.map((v) => v.toFixed(2)).join(' ');
-  }
-
-  stage.dataset.debug = 'false';
-  syncReadouts();
-
+export function bindAsciiControls(renderer: AsciiRenderer): void {
   window.wallpaperPropertyListener = {
     applyUserProperties(props) {
       const patch: Partial<AsciiSettings> = {};
@@ -95,6 +59,13 @@ export function bindAsciiControls(
         const raw = Number(props[key]?.value);
         if (Number.isFinite(raw)) {
           patch[key] = Math.min(maxPct, Math.max(0, raw)) / 100;
+        }
+      }
+
+      for (const key of BOOL_TOGGLES) {
+        const val = props[key]?.value;
+        if (typeof val === 'boolean') {
+          patch[key] = val;
         }
       }
 
@@ -124,31 +95,13 @@ export function bindAsciiControls(
         patch.captionStyle = caption as CaptionStyle;
       }
 
-      const spotlight = props.mouseSpotlight?.value;
-      if (typeof spotlight === 'boolean') {
-        patch.mouseSpotlight = spotlight;
-      }
-
-      const albumToggle = props.showAlbumTitle?.value;
-      if (typeof albumToggle === 'boolean') {
-        patch.showAlbumTitle = albumToggle;
-      }
-
       const parsedIdleColor = parseWeColor(props.idleColor?.value);
       if (parsedIdleColor) {
         patch.idleColor = parsedIdleColor;
       }
 
-      const debug = props.showDebug?.value;
-      if (typeof debug === 'boolean') {
-        stage.dataset.debug = String(debug);
-        renderer.setDebugOpen(debug);
-      }
-
       if (Object.keys(patch).length > 0) {
-        Object.assign(current, patch);
         renderer.updateSettings(patch);
-        syncReadouts();
       }
     },
   };

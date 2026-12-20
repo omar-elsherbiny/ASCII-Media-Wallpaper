@@ -20,6 +20,8 @@ export interface HudState {
 
 export interface HudPaintOptions {
   captionStyle: CaptionStyle;
+  showCaptionSwatches: boolean;
+  showCaptionEq: boolean;
   saturation: number;
   captionReveal: number;
   hudDimAlpha: number;
@@ -28,7 +30,6 @@ export interface HudPaintOptions {
   idleColor: Rgb01;
   promptCursorOn: boolean;
   clock24: string;
-  rightReservePx: number;
   showAlbumTitle: boolean;
   miniEq: readonly [number, number, number, number];
 }
@@ -115,8 +116,7 @@ export function createHudOverlay(): HudOverlay {
     const charW = ctx.measureText('M').width;
     const prefixW = Math.round(charW * 2.6);
     const fullLine1W = prefixW + ctx.measureText(`${userHost}${tilde}${clockSep}${clockStr}`).width;
-    const usableW = Math.max(fullLine1W + 20 * dpr, width - opts.rightReservePx);
-    const startX = Math.round((usableW - fullLine1W) / 2);
+    const startX = Math.round((width - fullLine1W) / 2);
     const lineH = Math.round(fontPx * 1.7);
     const y1 = Math.round(height / 2 - lineH * 0.5);
     const y2 = y1 + lineH;
@@ -200,8 +200,7 @@ export function createHudOverlay(): HudOverlay {
     const boxW = Math.round(mainW + dotSize + dotGap + padX * 2);
     const boxH = Math.round(mainPx + subPx + Math.round(10 * dpr) + padY * 2);
 
-    const usableW = Math.max(boxW + 20 * dpr, width - opts.rightReservePx);
-    const boxX = Math.round((usableW - boxW) / 2);
+    const boxX = Math.round((width - boxW) / 2);
     const boxY = Math.round((height - boxH) / 2);
 
     const idleBase = applySaturation(opts.idleColor, opts.saturation);
@@ -246,25 +245,24 @@ export function createHudOverlay(): HudOverlay {
     }
 
     const showTrackHud = hud.hasImage && opts.captionStyle !== 'off' && rect !== null;
-    const isBarMode =
-      showTrackHud && (opts.captionStyle === 'bar' || opts.captionStyle === 'eqbar');
-    const showMiniEq = showTrackHud && opts.captionStyle === 'eqbar';
+    const isBarMode = showTrackHud && opts.captionStyle === 'bar';
+    const showMiniEq = showTrackHud && opts.showCaptionEq;
+    const showSwatches = showTrackHud && opts.showCaptionSwatches && hud.swatches.length > 0;
     const showPromptIdle =
       !hud.hasImage && opts.idleMode === 'prompt' && opts.idleAlpha > 0.01;
     const showStaticIdle =
       !hud.hasImage && opts.idleMode === 'static' && opts.idleAlpha > 0.01;
 
     const eqKey = showMiniEq
-      ? opts.miniEq.map((v) => Math.round(v * 10)).join(',')
+      ? opts.miniEq.map((v) => Math.round(v * 20)).join(',')
       : '';
 
-    const swatchKey =
-      showTrackHud && opts.captionStyle === 'swatches'
-        ? hud.swatches
-            .slice(0, 5)
-            .map((c) => c.map((v) => Math.round(v * 255)).join(','))
-            .join(';')
-        : '';
+    const swatchKey = showSwatches
+      ? hud.swatches
+          .slice(0, 5)
+          .map((c) => c.map((v) => Math.round(v * 255)).join(','))
+          .join(';')
+      : '';
 
     const textBar = isBarMode ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS) : null;
     const suffix = showTrackHud
@@ -287,6 +285,8 @@ export function createHudOverlay(): HudOverlay {
         `${typed.titleShown}|${typed.artistShown}|${typed.showCursor ? 1 : 0}`,
         textBar ? `${textBar.filled.length}|${hud.clockText}` : `${hud.progressPct}|${hud.clockText}`,
         opts.captionStyle,
+        opts.showCaptionSwatches ? '1' : '0',
+        opts.showCaptionEq ? '1' : '0',
         opts.saturation.toFixed(2),
         swatchKey,
         eqKey,
@@ -297,7 +297,6 @@ export function createHudOverlay(): HudOverlay {
         width,
         height,
         dpr,
-        opts.rightReservePx,
         opts.clock24,
         opts.promptCursorOn ? '1' : '0',
         opts.saturation.toFixed(2),
@@ -335,7 +334,7 @@ export function createHudOverlay(): HudOverlay {
     const leftX = rect.x;
     const rightX = rect.x + rect.width;
 
-    let rightReserve = 0;
+    let rightEdgeX = rightX;
 
     if (textBar) {
       const bracketOpen = '[';
@@ -369,51 +368,57 @@ export function createHudOverlay(): HudOverlay {
       ctx.fillStyle = `rgba(182, 190, 210, ${0.68 * dimAlpha})`;
       ctx.fillText(clockSuffix, cursorX, y);
 
-      rightReserve = totalW + Math.round(14 * dpr);
-
-      if (showMiniEq) {
-        const barW = Math.max(2, Math.round(2.5 * dpr));
-        const barGap = Math.max(1.5, Math.round(2 * dpr));
-        const eqTotalW = 4 * barW + 3 * barGap;
-        const eqX = Math.round(barStartX - Math.round(10 * dpr) - eqTotalW);
-        if (eqX > leftX + 80 * dpr) {
-          const maxH = Math.max(6, Math.round(fontPx * 0.95));
-          const minH = Math.max(2, Math.round(2 * dpr));
-          const baseY = Math.round(y + maxH * 0.42);
-          for (let i = 0; i < 4; i++) {
-            const v = Math.min(1, Math.max(0, opts.miniEq[i]));
-            const h = Math.max(minH, Math.round(minH + v * (maxH - minH)));
-            ctx.fillStyle = toCssRgb(accent, (0.42 + 0.54 * v) * dimAlpha);
-            ctx.fillRect(Math.round(eqX + i * (barW + barGap)), baseY - h, barW, h);
-          }
-          rightReserve += eqTotalW + Math.round(12 * dpr);
-        }
-      }
+      rightEdgeX = barStartX;
     } else {
       const timeStr = `${hud.progressPct} · ${hud.clockText}`;
       const timeW = ctx.measureText(timeStr).width;
       ctx.fillStyle = `rgba(182, 190, 210, ${0.68 * dimAlpha})`;
       ctx.textAlign = 'right';
       ctx.fillText(timeStr, rightX, y);
-      rightReserve = timeW + Math.round(14 * dpr);
+      rightEdgeX = rightX - timeW;
+    }
 
-      if (opts.captionStyle === 'swatches' && hud.swatches.length > 0) {
-        const count = Math.min(5, hud.swatches.length);
-        const swW = Math.round(10 * dpr);
-        const swH = Math.round(6 * dpr);
-        const swGap = Math.round(3 * dpr);
-        const totalSwW = count * swW + (count - 1) * swGap;
-        const startX = rightX - timeW - Math.round(12 * dpr) - totalSwW;
-        if (startX > leftX + 80 * dpr) {
-          for (let i = 0; i < count; i++) {
-            const c = applySaturation(hud.swatches[i], opts.saturation);
-            ctx.fillStyle = toCssRgb(c, 0.9 * dimAlpha);
-            ctx.fillRect(startX + i * (swW + swGap), y - swH / 2, swW, swH);
-          }
-          rightReserve += totalSwW + Math.round(14 * dpr);
+    if (showMiniEq) {
+      const barW = Math.max(2, Math.round(2.5 * dpr));
+      const barGap = Math.max(1.5, Math.round(2 * dpr));
+      const eqTotalW = 4 * barW + 3 * barGap;
+      const eqX = Math.round(rightEdgeX - Math.round(10 * dpr) - eqTotalW);
+      if (eqX > leftX + 80 * dpr) {
+        const metrics = ctx.measureText('[#]');
+        const ascent = metrics.actualBoundingBoxAscent || fontPx * 0.55;
+        const descent = metrics.actualBoundingBoxDescent || fontPx * 0.45;
+        const maxH = Math.max(Math.round(fontPx * 1.0), Math.round(ascent + descent));
+        const minH = Math.max(2, Math.round(2 * dpr));
+        const baseY = Math.round(y + descent);
+        for (let i = 0; i < 4; i++) {
+          const raw = Math.min(1, Math.max(0, opts.miniEq[i]));
+          const boosted = raw > 0 ? Math.min(1, Math.pow(raw, 0.65) * 1.15) : 0;
+          const h = Math.max(minH, Math.round(minH + boosted * (maxH - minH)));
+          ctx.fillStyle = toCssRgb(accent, (0.42 + 0.54 * boosted) * dimAlpha);
+          ctx.fillRect(Math.round(eqX + i * (barW + barGap)), baseY - h, barW, h);
         }
+        rightEdgeX = eqX;
       }
     }
+
+    if (showSwatches) {
+      const count = Math.min(5, hud.swatches.length);
+      const swW = Math.round(10 * dpr);
+      const swH = Math.round(6 * dpr);
+      const swGap = Math.round(3 * dpr);
+      const totalSwW = count * swW + (count - 1) * swGap;
+      const swX = Math.round(rightEdgeX - Math.round(12 * dpr) - totalSwW);
+      if (swX > leftX + 80 * dpr) {
+        for (let i = 0; i < count; i++) {
+          const c = applySaturation(hud.swatches[i], opts.saturation);
+          ctx.fillStyle = toCssRgb(c, 0.9 * dimAlpha);
+          ctx.fillRect(swX + i * (swW + swGap), y - swH / 2, swW, swH);
+        }
+        rightEdgeX = swX;
+      }
+    }
+
+    const rightReserve = rightX - rightEdgeX + Math.round(14 * dpr);
 
     // Left side: status dot + typewriter title · artist (+ cursor while typing)
     const dotR = 2.6 * dpr;

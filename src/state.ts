@@ -50,17 +50,7 @@ export interface MediaState {
     colorThiefDominant: string | null;
     colorThiefPalette: string[];
   };
-  // Rolling log of raw Wallpaper Engine API callbacks for debugging SMTC order/latency.
-  debugEvents: string[];
 }
-
-// Local fallback glow colors used only when Wallpaper Engine sends no color.
-export const FALLBACK_GLOW_COLORS = {
-  primary: '#3a4a6b',
-  secondary: '#1f2433',
-} as const;
-
-const COLOR_HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
 
 export function createInitialState(): MediaState {
   return {
@@ -102,7 +92,6 @@ export function createInitialState(): MediaState {
       colorThiefDominant: null,
       colorThiefPalette: [],
     },
-    debugEvents: [],
   };
 }
 
@@ -138,12 +127,6 @@ export function clearTrackState(state: MediaState): void {
   state.local.naturalHeight = 0;
   state.local.colorThiefDominant = null;
   state.local.colorThiefPalette = [];
-}
-
-export function safeColor(value: string | undefined, fallback: string): string {
-  return typeof value === 'string' && COLOR_HEX_RE.test(value.trim())
-    ? value.trim()
-    : fallback;
 }
 
 export function rgbToHex([r, g, b]: RgbTuple): string {

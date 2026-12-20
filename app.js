@@ -118,7 +118,6 @@
   }
 
   // src/state.ts
-  var COLOR_HEX_RE = /^#[0-9a-fA-F]{3,8}$/;
   function createInitialState() {
     return {
       status: { enabled: null },
@@ -158,8 +157,7 @@
         naturalHeight: 0,
         colorThiefDominant: null,
         colorThiefPalette: []
-      },
-      debugEvents: []
+      }
     };
   }
   function resetTimeline(state2) {
@@ -189,9 +187,6 @@
     state2.local.naturalHeight = 0;
     state2.local.colorThiefDominant = null;
     state2.local.colorThiefPalette = [];
-  }
-  function safeColor(value, fallback) {
-    return typeof value === "string" && COLOR_HEX_RE.test(value.trim()) ? value.trim() : fallback;
   }
   function rgbToHex([r, g, b]) {
     const toHex = (n) => Math.max(0, Math.min(255, Math.round(n))).toString(16).padStart(2, "0");
@@ -251,7 +246,6 @@
   }
 
   // src/media.ts
-  var MAX_DEBUG_EVENTS = 6;
   function mapPlaybackState(rawState) {
     const api = window.wallpaperMediaIntegration;
     if (!api) return "stopped";
@@ -262,19 +256,10 @@
   function asString(value) {
     return typeof value === "string" ? value : "";
   }
-  function pushDebugEvent(state2, line) {
-    const d = /* @__PURE__ */ new Date();
-    const stamp = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}.${Math.floor(d.getMilliseconds() / 100)}`;
-    state2.debugEvents.unshift(`${stamp} ${line}`);
-    if (state2.debugEvents.length > MAX_DEBUG_EVENTS) {
-      state2.debugEvents.length = MAX_DEBUG_EVENTS;
-    }
-  }
   function registerMediaListeners(state2, onChange) {
     function onStatus(event) {
       const enabled = Boolean(event?.enabled);
       state2.status.enabled = enabled;
-      pushDebugEvent(state2, `status=${enabled}`);
       if (!enabled) clearTrackState(state2);
       onChange();
     }
@@ -292,7 +277,6 @@
       state2.properties.albumArtist = asString(event.albumArtist);
       state2.properties.genres = asString(event.genres);
       state2.properties.contentType = asString(event.contentType);
-      pushDebugEvent(state2, `props="${state2.properties.title || "\u2014"}"`);
       onChange();
     }
     function onPlayback(event) {
@@ -313,7 +297,6 @@
       }
       state2.playback.rawState = raw;
       state2.playback.state = next;
-      pushDebugEvent(state2, `play=${next}(${raw ?? "null"})`);
       if (next === "stopped") clearTrackState(state2);
       onChange();
     }
@@ -325,10 +308,6 @@
       state2.thumbnail.tertiaryColor = asString(event.tertiaryColor);
       state2.thumbnail.textColor = asString(event.textColor);
       state2.thumbnail.highContrastColor = asString(event.highContrastColor);
-      pushDebugEvent(
-        state2,
-        state2.thumbnail.src ? `thumb=${state2.thumbnail.src.length}c` : "thumb=empty"
-      );
       if (!state2.thumbnail.src) {
         state2.local.naturalWidth = 0;
         state2.local.naturalHeight = 0;
@@ -355,10 +334,6 @@
       state2.timeline.audioStalled = false;
       state2.timeline.frozenPosition = nextPos;
       state2.timeline.lastAudioAt = now;
-      pushDebugEvent(
-        state2,
-        `time=${state2.timeline.position.toFixed(1)}/${state2.timeline.duration.toFixed(1)}${repeatedSame ? " [stall]" : ""}`
-      );
       onChange();
     }
     window.wallpaperRegisterMediaStatusListener?.(onStatus);
@@ -367,59 +342,6 @@
     window.wallpaperRegisterMediaThumbnailListener?.(onThumbnail);
     window.wallpaperRegisterMediaTimelineListener?.(onTimeline);
   }
-
-  // src/ascii/config.ts
-  var DEFAULT_ASCII_SETTINGS = {
-    cellSize: 10,
-    saturation: 1.25,
-    rampStyle: "code",
-    transitionStyle: "scanline",
-    idleMode: "prompt",
-    captionStyle: "swatches",
-    ambientWash: 0.75,
-    bloom: 0.55,
-    fisheye: 0.22,
-    vhs: 0.35,
-    audioReactivity: 0.75,
-    mouseSpotlight: true,
-    showAlbumTitle: false,
-    idleColor: [0.42, 0.72, 1]
-  };
-  var TUNING = {
-    /** S-curve strength after exposure. 1 = off. */
-    contrast: 1.22,
-    /** Normalized brightness below this becomes empty space. */
-    blackFloor: 0.04,
-    /** Unsharp-mask strength against the 4 neighbor cells. */
-    sharpen: 0.4,
-    /** Share of max(r, g, b) mixed into brightness, so saturated reds and blues are not dim. */
-    chromaWeight: 0.35
-  };
-  var BACKGROUND_RGB = [4 / 255, 4 / 255, 6 / 255];
-  var RAMP_CANDIDATES = {
-    code: " .'`^,:;i!~+_-?1tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
-    classic: " .,:;i1tfLCG08@",
-    minimal: " .:-=+*#%@",
-    blocks: " \u2591\u2592\u2593\u2588",
-    katakana: " .\xB7:\uFF66\uFF71\uFF73\uFF74\uFF75\uFF76\uFF77\uFF79\uFF7A\uFF7B\uFF7C\uFF7D\uFF7E\uFF7F\uFF80\uFF82\uFF83\uFF85\uFF86\uFF87\uFF88\uFF8A\uFF8B\uFF8E\uFF8F\uFF90\uFF91\uFF92\uFF93\uFF94\uFF95\uFF97\uFF98\uFF9C",
-    binary: " .01"
-  };
-  var RAMP_LEVELS = {
-    code: 20,
-    classic: 15,
-    minimal: 10,
-    blocks: 5,
-    katakana: 16,
-    binary: 4
-  };
-  var FONT_STACK = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
-  var TRANSITION_DURATIONS_MS = {
-    scanline: { switch: 1050, enter: 900, exit: 600 },
-    beam: { switch: 1350, enter: 950, exit: 700 },
-    signal: { switch: 1450, enter: 1100, exit: 700 }
-  };
-  var TYPEWRITER_DURATION_MS = 850;
-  var EXPOSURE_SAMPLE_SIZE = 96;
 
   // src/mouse.ts
   var HOLD_MS = 1200;
@@ -494,6 +416,61 @@
       onWake();
     });
   }
+
+  // src/ascii/config.ts
+  var DEFAULT_ASCII_SETTINGS = {
+    cellSize: 10,
+    saturation: 1.25,
+    rampStyle: "code",
+    transitionStyle: "scanline",
+    idleMode: "prompt",
+    captionStyle: "percent",
+    showCaptionSwatches: true,
+    showCaptionEq: false,
+    ambientWash: 0.75,
+    bloom: 0.55,
+    fisheye: 0.22,
+    vhs: 0.35,
+    audioReactivity: 0.75,
+    mouseSpotlight: true,
+    showAlbumTitle: false,
+    idleColor: [0.42, 0.72, 1]
+  };
+  var TUNING = {
+    /** S-curve strength after exposure. 1 = off. */
+    contrast: 1.22,
+    /** Normalized brightness below this becomes empty space. */
+    blackFloor: 0.04,
+    /** Unsharp-mask strength against the 4 neighbor cells. */
+    sharpen: 0.4,
+    /** Share of max(r, g, b) mixed into brightness, so saturated reds and blues are not dim. */
+    chromaWeight: 0.35
+  };
+  var BACKGROUND_RGB = [4 / 255, 4 / 255, 6 / 255];
+  var RAMP_CANDIDATES = {
+    code: " .'`^,:;i!~+_-?1tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
+    classic: " .,:;i1tfLCG08@",
+    minimal: " .:-=+*#%@",
+    blocks: " \u2591\u2592\u2593\u2588",
+    katakana: " .\xB7:\uFF66\uFF71\uFF73\uFF74\uFF75\uFF76\uFF77\uFF79\uFF7A\uFF7B\uFF7C\uFF7D\uFF7E\uFF7F\uFF80\uFF82\uFF83\uFF85\uFF86\uFF87\uFF88\uFF8A\uFF8B\uFF8E\uFF8F\uFF90\uFF91\uFF92\uFF93\uFF94\uFF95\uFF97\uFF98\uFF9C",
+    binary: " .01"
+  };
+  var RAMP_LEVELS = {
+    code: 20,
+    classic: 15,
+    minimal: 10,
+    blocks: 5,
+    katakana: 16,
+    binary: 4
+  };
+  var FONT_STACK = '"JetBrains Mono", "Cascadia Mono", Consolas, monospace';
+  var TRANSITION_DURATIONS_MS = {
+    scanline: { switch: 1050, enter: 900, exit: 600 },
+    beam: { switch: 1350, enter: 950, exit: 700 },
+    signal: { switch: 1450, enter: 1100, exit: 700 }
+  };
+  var TYPEWRITER_DURATION_MS = 850;
+  var EXPOSURE_SAMPLE_SIZE = 96;
 
   // src/ascii/math.ts
   function pickEvenRamp(glyphs, levels) {
@@ -791,8 +768,7 @@
       const charW = ctx.measureText("M").width;
       const prefixW = Math.round(charW * 2.6);
       const fullLine1W = prefixW + ctx.measureText(`${userHost}${tilde}${clockSep}${clockStr}`).width;
-      const usableW = Math.max(fullLine1W + 20 * dpr, width - opts.rightReservePx);
-      const startX = Math.round((usableW - fullLine1W) / 2);
+      const startX = Math.round((width - fullLine1W) / 2);
       const lineH = Math.round(fontPx * 1.7);
       const y1 = Math.round(height / 2 - lineH * 0.5);
       const y2 = y1 + lineH;
@@ -857,8 +833,7 @@
       const padY = Math.round(14 * dpr);
       const boxW = Math.round(mainW + dotSize + dotGap + padX * 2);
       const boxH = Math.round(mainPx + subPx + Math.round(10 * dpr) + padY * 2);
-      const usableW = Math.max(boxW + 20 * dpr, width - opts.rightReservePx);
-      const boxX = Math.round((usableW - boxW) / 2);
+      const boxX = Math.round((width - boxW) / 2);
       const boxY = Math.round((height - boxH) / 2);
       const idleBase = applySaturation(opts.idleColor, opts.saturation);
       ctx.fillStyle = `rgba(6, 8, 13, ${0.78 * alpha})`;
@@ -888,12 +863,13 @@
         lastKey = "";
       }
       const showTrackHud = hud.hasImage && opts.captionStyle !== "off" && rect !== null;
-      const isBarMode = showTrackHud && (opts.captionStyle === "bar" || opts.captionStyle === "eqbar");
-      const showMiniEq = showTrackHud && opts.captionStyle === "eqbar";
+      const isBarMode = showTrackHud && opts.captionStyle === "bar";
+      const showMiniEq = showTrackHud && opts.showCaptionEq;
+      const showSwatches = showTrackHud && opts.showCaptionSwatches && hud.swatches.length > 0;
       const showPromptIdle = !hud.hasImage && opts.idleMode === "prompt" && opts.idleAlpha > 0.01;
       const showStaticIdle = !hud.hasImage && opts.idleMode === "static" && opts.idleAlpha > 0.01;
-      const eqKey = showMiniEq ? opts.miniEq.map((v) => Math.round(v * 10)).join(",") : "";
-      const swatchKey = showTrackHud && opts.captionStyle === "swatches" ? hud.swatches.slice(0, 5).map((c) => c.map((v) => Math.round(v * 255)).join(",")).join(";") : "";
+      const eqKey = showMiniEq ? opts.miniEq.map((v) => Math.round(v * 20)).join(",") : "";
+      const swatchKey = showSwatches ? hud.swatches.slice(0, 5).map((c) => c.map((v) => Math.round(v * 255)).join(",")).join(";") : "";
       const textBar = isBarMode ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS) : null;
       const suffix = showTrackHud ? formatCaptionSuffix(hud.title, hud.artist, hud.albumTitle, opts.showAlbumTitle) : "";
       const typed = showTrackHud ? sliceTypewriter(hud.title, hud.artist, opts.captionReveal, suffix) : null;
@@ -910,6 +886,8 @@
           `${typed.titleShown}|${typed.artistShown}|${typed.showCursor ? 1 : 0}`,
           textBar ? `${textBar.filled.length}|${hud.clockText}` : `${hud.progressPct}|${hud.clockText}`,
           opts.captionStyle,
+          opts.showCaptionSwatches ? "1" : "0",
+          opts.showCaptionEq ? "1" : "0",
           opts.saturation.toFixed(2),
           swatchKey,
           eqKey
@@ -920,7 +898,6 @@
           width,
           height,
           dpr,
-          opts.rightReservePx,
           opts.clock24,
           opts.promptCursorOn ? "1" : "0",
           opts.saturation.toFixed(2),
@@ -951,7 +928,7 @@
       const y = rect.y + rect.height + Math.round(16 * dpr);
       const leftX = rect.x;
       const rightX = rect.x + rect.width;
-      let rightReserve = 0;
+      let rightEdgeX = rightX;
       if (textBar) {
         const bracketOpen = "[";
         const bracketClose = "]";
@@ -977,49 +954,54 @@
         cursorX2 += ctx.measureText(bracketClose).width;
         ctx.fillStyle = `rgba(182, 190, 210, ${0.68 * dimAlpha})`;
         ctx.fillText(clockSuffix, cursorX2, y);
-        rightReserve = totalW + Math.round(14 * dpr);
-        if (showMiniEq) {
-          const barW = Math.max(2, Math.round(2.5 * dpr));
-          const barGap = Math.max(1.5, Math.round(2 * dpr));
-          const eqTotalW = 4 * barW + 3 * barGap;
-          const eqX = Math.round(barStartX - Math.round(10 * dpr) - eqTotalW);
-          if (eqX > leftX + 80 * dpr) {
-            const maxH = Math.max(6, Math.round(fontPx * 0.95));
-            const minH = Math.max(2, Math.round(2 * dpr));
-            const baseY = Math.round(y + maxH * 0.42);
-            for (let i = 0; i < 4; i++) {
-              const v = Math.min(1, Math.max(0, opts.miniEq[i]));
-              const h = Math.max(minH, Math.round(minH + v * (maxH - minH)));
-              ctx.fillStyle = toCssRgb(accent, (0.42 + 0.54 * v) * dimAlpha);
-              ctx.fillRect(Math.round(eqX + i * (barW + barGap)), baseY - h, barW, h);
-            }
-            rightReserve += eqTotalW + Math.round(12 * dpr);
-          }
-        }
+        rightEdgeX = barStartX;
       } else {
         const timeStr = `${hud.progressPct} \xB7 ${hud.clockText}`;
         const timeW = ctx.measureText(timeStr).width;
         ctx.fillStyle = `rgba(182, 190, 210, ${0.68 * dimAlpha})`;
         ctx.textAlign = "right";
         ctx.fillText(timeStr, rightX, y);
-        rightReserve = timeW + Math.round(14 * dpr);
-        if (opts.captionStyle === "swatches" && hud.swatches.length > 0) {
-          const count = Math.min(5, hud.swatches.length);
-          const swW = Math.round(10 * dpr);
-          const swH = Math.round(6 * dpr);
-          const swGap = Math.round(3 * dpr);
-          const totalSwW = count * swW + (count - 1) * swGap;
-          const startX = rightX - timeW - Math.round(12 * dpr) - totalSwW;
-          if (startX > leftX + 80 * dpr) {
-            for (let i = 0; i < count; i++) {
-              const c = applySaturation(hud.swatches[i], opts.saturation);
-              ctx.fillStyle = toCssRgb(c, 0.9 * dimAlpha);
-              ctx.fillRect(startX + i * (swW + swGap), y - swH / 2, swW, swH);
-            }
-            rightReserve += totalSwW + Math.round(14 * dpr);
+        rightEdgeX = rightX - timeW;
+      }
+      if (showMiniEq) {
+        const barW = Math.max(2, Math.round(2.5 * dpr));
+        const barGap = Math.max(1.5, Math.round(2 * dpr));
+        const eqTotalW = 4 * barW + 3 * barGap;
+        const eqX = Math.round(rightEdgeX - Math.round(10 * dpr) - eqTotalW);
+        if (eqX > leftX + 80 * dpr) {
+          const metrics = ctx.measureText("[#]");
+          const ascent = metrics.actualBoundingBoxAscent || fontPx * 0.55;
+          const descent = metrics.actualBoundingBoxDescent || fontPx * 0.45;
+          const maxH = Math.max(Math.round(fontPx * 1), Math.round(ascent + descent));
+          const minH = Math.max(2, Math.round(2 * dpr));
+          const baseY = Math.round(y + descent);
+          for (let i = 0; i < 4; i++) {
+            const raw = Math.min(1, Math.max(0, opts.miniEq[i]));
+            const boosted = raw > 0 ? Math.min(1, Math.pow(raw, 0.65) * 1.15) : 0;
+            const h = Math.max(minH, Math.round(minH + boosted * (maxH - minH)));
+            ctx.fillStyle = toCssRgb(accent, (0.42 + 0.54 * boosted) * dimAlpha);
+            ctx.fillRect(Math.round(eqX + i * (barW + barGap)), baseY - h, barW, h);
           }
+          rightEdgeX = eqX;
         }
       }
+      if (showSwatches) {
+        const count = Math.min(5, hud.swatches.length);
+        const swW = Math.round(10 * dpr);
+        const swH = Math.round(6 * dpr);
+        const swGap = Math.round(3 * dpr);
+        const totalSwW = count * swW + (count - 1) * swGap;
+        const swX = Math.round(rightEdgeX - Math.round(12 * dpr) - totalSwW);
+        if (swX > leftX + 80 * dpr) {
+          for (let i = 0; i < count; i++) {
+            const c = applySaturation(hud.swatches[i], opts.saturation);
+            ctx.fillStyle = toCssRgb(c, 0.9 * dimAlpha);
+            ctx.fillRect(swX + i * (swW + swGap), y - swH / 2, swW, swH);
+          }
+          rightEdgeX = swX;
+        }
+      }
+      const rightReserve = rightX - rightEdgeX + Math.round(14 * dpr);
       const dotR = 2.6 * dpr;
       const dotX = leftX + dotR;
       ctx.fillStyle = toCssRgb(accent, (0.4 + 0.55 * dotFade) * dimAlpha);
@@ -1901,7 +1883,6 @@ void main() {
 
   // src/ascii/renderer.ts
   var VIEWPORT_FILL = 0.84;
-  var DOCK_RESERVED_CSS_PX = 388;
   var CAPTION_RESERVED_CSS_PX = 34;
   var IDLE_FAST_FRAME_MS = 33;
   var IDLE_PROMPT_FRAME_MS = 250;
@@ -1915,8 +1896,6 @@ void main() {
     setAudioSamples() {
     },
     setPlaybackState() {
-    },
-    setDebugOpen() {
     },
     updateSettings() {
     },
@@ -2130,7 +2109,7 @@ void main() {
     }
     return moved;
   }
-  function createAsciiRenderer(mount, options) {
+  function createAsciiRenderer(mount) {
     mount.dataset.hasImage = "false";
     const canvas = document.createElement("canvas");
     canvas.className = "crt-canvas";
@@ -2169,7 +2148,6 @@ void main() {
     let atlas = null;
     let atlasStale = true;
     let grid = null;
-    let debugOpen = false;
     let playing = false;
     let paused = false;
     let currentWash = [
@@ -2211,7 +2189,6 @@ void main() {
     let lastTimeSec = 0;
     let idleTimeSec = 0;
     let audioTimeSec = 0;
-    let lastAudioUiMs = 0;
     const audioAnalyzer = createAudioAnalyzer();
     const mouseTracker = createMouseTracker();
     let audioFrame = audioAnalyzer.step(0.016);
@@ -2309,7 +2286,6 @@ void main() {
       const bh = Math.max(1, h >> 1);
       sizeTarget(gl, res.fboBloomA, bw, bh);
       sizeTarget(gl, res.fboBloomB, bw, bh);
-      const rightReserve = debugOpen ? Math.round(DOCK_RESERVED_CSS_PX * ratio) : 0;
       const captionReserve = settings.captionStyle !== "off" ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
       const prevRect = hasPrev && prevW > 0 && prevH > 0 ? computeCoverRect(
         w,
@@ -2319,15 +2295,12 @@ void main() {
         a.cellW,
         a.cellH,
         VIEWPORT_FILL,
-        rightReserve,
+        0,
         captionReserve
       ) : null;
       if (!image) {
-        if (grid !== null) {
-          grid = null;
-          options.onGridChange?.(null);
-        }
-        return { width: w, height: h, ratio, rightReserve, rect: null, prevRect };
+        grid = null;
+        return { width: w, height: h, ratio, rect: null, prevRect };
       }
       const rect = computeCoverRect(
         w,
@@ -2337,17 +2310,16 @@ void main() {
         a.cellW,
         a.cellH,
         VIEWPORT_FILL,
-        rightReserve,
+        0,
         captionReserve
       );
       if (!grid || grid.cols !== rect.cols || grid.rows !== rect.rows) {
         grid = { cols: rect.cols, rows: rect.rows };
-        options.onGridChange?.(grid);
         sceneDirty = true;
       }
-      return { width: w, height: h, ratio, rightReserve, rect, prevRect };
+      return { width: w, height: h, ratio, rect, prevRect };
     }
-    function syncHudTexture(now, w, h, ratio, rightReserve, rect, idleAlpha) {
+    function syncHudTexture(now, w, h, ratio, rect, idleAlpha) {
       let captionReveal = 1;
       if (captionTypeActive && image) {
         const elapsed = Math.max(0, now - captionRevealStartMs);
@@ -2371,6 +2343,8 @@ void main() {
         },
         {
           captionStyle: settings.captionStyle,
+          showCaptionSwatches: settings.showCaptionSwatches,
+          showCaptionEq: settings.showCaptionEq,
           saturation: settings.saturation,
           captionReveal,
           hudDimAlpha: computeHudDimAlpha(currentCoverAlpha),
@@ -2379,7 +2353,6 @@ void main() {
           idleColor: settings.idleColor,
           promptCursorOn: cursorOn,
           clock24: formatClock24(/* @__PURE__ */ new Date()),
-          rightReservePx: rightReserve,
           showAlbumTitle: settings.showAlbumTitle,
           miniEq: [
             audioFrame.bass,
@@ -2399,7 +2372,7 @@ void main() {
         bloomDirty = true;
       }
     }
-    function renderScenePass(a, w, h, rightReserve, rect, prevRect, transProgress, idleAlpha) {
+    function renderScenePass(a, w, h, rect, prevRect, transProgress, idleAlpha) {
       const u = res.ascii.uniforms;
       gl.bindFramebuffer(gl.FRAMEBUFFER, res.fboScene.fbo);
       gl.viewport(0, 0, w, h);
@@ -2456,8 +2429,7 @@ void main() {
       gl.uniform1i(u.u_idleMode, IDLE_MODE_ID[settings.idleMode]);
       gl.uniform1f(u.u_idleTime, idleTimeSec);
       gl.uniform1f(u.u_idleAlpha, idleAlpha);
-      const idleCenterX = Math.max(0.25, (w - rightReserve) * 0.5 / Math.max(1, w));
-      gl.uniform1f(u.u_idleCenterX, idleCenterX);
+      gl.uniform1f(u.u_idleCenterX, 0.5);
       gl.uniform3f(u.u_idleColor, ...settings.idleColor);
       gl.uniform3f(u.u_washA, ...currentWash[0]);
       gl.uniform3f(u.u_washB, ...currentWash[1]);
@@ -2572,10 +2544,6 @@ void main() {
       mouseFrame = mouseTracker.step(now, dtSec);
       if (audioFrame.active) audioWakePending = false;
       if (mouseFrame.active > 0) mouseWakePending = false;
-      if (options.onAudioChange && now - lastAudioUiMs >= 120) {
-        lastAudioUiMs = now;
-        options.onAudioChange(audioFrame);
-      }
       const liveAudio = audioFrame.active && settings.audioReactivity > 0;
       const liveMouse = mouseFrame.active > 0 && settings.mouseSpotlight;
       if (liveAudio) {
@@ -2624,17 +2592,20 @@ void main() {
       advanceDampers(dtSec);
       gl.bindVertexArray(res.vao);
       const a = ensureAtlas();
-      const { width: w, height: h, ratio, rightReserve, rect, prevRect } = layout(a);
-      syncHudTexture(now, w, h, ratio, rightReserve, rect, idleAlpha);
+      const { width: w, height: h, ratio, rect, prevRect } = layout(a);
+      syncHudTexture(now, w, h, ratio, rect, idleAlpha);
       if (sceneDirty) {
-        renderScenePass(a, w, h, rightReserve, rect, prevRect, transProgress, idleAlpha);
+        renderScenePass(a, w, h, rect, prevRect, transProgress, idleAlpha);
       }
       if (bloomDirty && settings.bloom > 0) renderBloomPass();
       renderCompositePass(w, h, lastTimeSec);
     }
+    function captionEqActive() {
+      return settings.captionStyle !== "off" && settings.showCaptionEq;
+    }
     function shouldAnimate() {
       if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning) return true;
-      if ((audioFrame.active || audioWakePending) && (settings.audioReactivity > 0 || settings.captionStyle === "eqbar")) {
+      if ((audioFrame.active || audioWakePending) && (settings.audioReactivity > 0 || captionEqActive())) {
         return true;
       }
       if ((mouseFrame.active > 0 || mouseWakePending) && settings.mouseSpotlight) {
@@ -2645,7 +2616,7 @@ void main() {
       return false;
     }
     function getMinFrameGapMs() {
-      const liveAudio = (audioFrame.active || audioWakePending) && (settings.audioReactivity > 0 || settings.captionStyle === "eqbar");
+      const liveAudio = (audioFrame.active || audioWakePending) && (settings.audioReactivity > 0 || captionEqActive());
       const liveMouse = (mouseFrame.active > 0 || mouseWakePending) && settings.mouseSpotlight;
       if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning || liveAudio || liveMouse || Boolean(image) && playing) {
         return 0;
@@ -2737,7 +2708,6 @@ void main() {
         }
         image = img;
         exposure = measureExposure(img);
-        options.onExposureChange?.(exposure);
         uploadImage();
         updateWashTarget();
         const now = performance.now();
@@ -2797,7 +2767,7 @@ void main() {
         scheduleDraw();
       },
       setAudioSamples(bins) {
-        if (settings.audioReactivity <= 0 && settings.captionStyle !== "eqbar") return;
+        if (settings.audioReactivity <= 0 && !captionEqActive()) return;
         audioAnalyzer.ingest(bins);
         let hasEnergy = false;
         for (let i = 0; i < bins.length && i < 128; i++) {
@@ -2824,14 +2794,8 @@ void main() {
         syncLoop();
         scheduleDraw();
       },
-      setDebugOpen(open) {
-        if (debugOpen === open) return;
-        debugOpen = open;
-        sceneDirty = true;
-        scheduleDraw();
-      },
       updateSettings(patch) {
-        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight || patch.showAlbumTitle !== void 0 && patch.showAlbumTitle !== settings.showAlbumTitle || patch.idleColor !== void 0;
+        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.showCaptionSwatches !== void 0 && patch.showCaptionSwatches !== settings.showCaptionSwatches || patch.showCaptionEq !== void 0 && patch.showCaptionEq !== settings.showCaptionEq || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight || patch.showAlbumTitle !== void 0 && patch.showAlbumTitle !== settings.showAlbumTitle || patch.idleColor !== void 0;
         const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
         Object.assign(settings, patch);
         if (settings.transitionStyle === "none") {
@@ -2890,19 +2854,10 @@ void main() {
         sceneDirty = true;
         bloomDirty = true;
         mount.dataset.hasImage = "false";
-        options.onGridChange?.(null);
-        options.onExposureChange?.(null);
         syncLoop();
         scheduleDraw();
       }
     };
-  }
-
-  // src/dom.ts
-  function requireEl(selector) {
-    const el = document.querySelector(selector);
-    if (!el) throw new Error(`Missing DOM element: ${selector}`);
-    return el;
   }
 
   // src/controls.ts
@@ -2921,7 +2876,7 @@ void main() {
     "signal"
   ];
   var IDLE_MODES = ["off", "prompt", "torus", "scope", "static"];
-  var CAPTION_STYLES = ["off", "text", "swatches", "bar", "eqbar"];
+  var CAPTION_STYLES = ["off", "percent", "bar"];
   var PCT_SLIDERS = [
     ["ambientWash", 150],
     ["saturation", 200],
@@ -2930,42 +2885,13 @@ void main() {
     ["vhs", 100],
     ["audioReactivity", 150]
   ];
-  function bindAsciiControls(renderer, stage, initial) {
-    const current = { ...initial };
-    const readouts = {
-      captionStyle: requireEl("#ctl-captionStyle-val"),
-      ambientWash: requireEl("#ctl-ambientWash-val"),
-      rampStyle: requireEl("#ctl-rampStyle-val"),
-      transitionStyle: requireEl("#ctl-transitionStyle-val"),
-      idleMode: requireEl("#ctl-idleMode-val"),
-      cellSize: requireEl("#ctl-cellSize-val"),
-      saturation: requireEl("#ctl-saturation-val"),
-      bloom: requireEl("#ctl-bloom-val"),
-      fisheye: requireEl("#ctl-fisheye-val"),
-      vhs: requireEl("#ctl-vhs-val"),
-      audioReactivity: requireEl("#ctl-audioReactivity-val"),
-      mouseSpotlight: requireEl("#ctl-mouseSpotlight-val"),
-      showAlbumTitle: requireEl("#ctl-showAlbumTitle-val"),
-      idleColor: requireEl("#ctl-idleColor-val")
-    };
-    function syncReadouts() {
-      readouts.captionStyle.textContent = current.captionStyle;
-      readouts.ambientWash.textContent = current.ambientWash.toFixed(2);
-      readouts.rampStyle.textContent = current.rampStyle;
-      readouts.transitionStyle.textContent = current.transitionStyle;
-      readouts.idleMode.textContent = current.idleMode;
-      readouts.cellSize.textContent = String(current.cellSize);
-      readouts.saturation.textContent = current.saturation.toFixed(2);
-      readouts.bloom.textContent = current.bloom.toFixed(2);
-      readouts.fisheye.textContent = current.fisheye.toFixed(2);
-      readouts.vhs.textContent = current.vhs.toFixed(2);
-      readouts.audioReactivity.textContent = current.audioReactivity.toFixed(2);
-      readouts.mouseSpotlight.textContent = String(current.mouseSpotlight);
-      readouts.showAlbumTitle.textContent = String(current.showAlbumTitle);
-      readouts.idleColor.textContent = current.idleColor.map((v) => v.toFixed(2)).join(" ");
-    }
-    stage.dataset.debug = "false";
-    syncReadouts();
+  var BOOL_TOGGLES = [
+    "showCaptionSwatches",
+    "showCaptionEq",
+    "showAlbumTitle",
+    "mouseSpotlight"
+  ];
+  function bindAsciiControls(renderer) {
     window.wallpaperPropertyListener = {
       applyUserProperties(props) {
         const patch = {};
@@ -2977,6 +2903,12 @@ void main() {
           const raw = Number(props[key]?.value);
           if (Number.isFinite(raw)) {
             patch[key] = Math.min(maxPct, Math.max(0, raw)) / 100;
+          }
+        }
+        for (const key of BOOL_TOGGLES) {
+          const val = props[key]?.value;
+          if (typeof val === "boolean") {
+            patch[key] = val;
           }
         }
         const ramp = props.rampStyle?.value;
@@ -2995,122 +2927,37 @@ void main() {
         if (typeof caption === "string" && CAPTION_STYLES.includes(caption)) {
           patch.captionStyle = caption;
         }
-        const spotlight = props.mouseSpotlight?.value;
-        if (typeof spotlight === "boolean") {
-          patch.mouseSpotlight = spotlight;
-        }
-        const albumToggle = props.showAlbumTitle?.value;
-        if (typeof albumToggle === "boolean") {
-          patch.showAlbumTitle = albumToggle;
-        }
         const parsedIdleColor = parseWeColor(props.idleColor?.value);
         if (parsedIdleColor) {
           patch.idleColor = parsedIdleColor;
         }
-        const debug = props.showDebug?.value;
-        if (typeof debug === "boolean") {
-          stage.dataset.debug = String(debug);
-          renderer.setDebugOpen(debug);
-        }
         if (Object.keys(patch).length > 0) {
-          Object.assign(current, patch);
           renderer.updateSettings(patch);
-          syncReadouts();
         }
       }
     };
   }
 
+  // src/dom.ts
+  function requireEl(selector) {
+    const el = document.querySelector(selector);
+    if (!el) throw new Error(`Missing DOM element: ${selector}`);
+    return el;
+  }
+
   // src/ui.ts
   var HUD_TICK_MIN_MS = 240;
-  function displayValue(value) {
-    if (value === null || value === "") return "\u2014";
-    return String(value);
-  }
   function createUI() {
     const stage = requireEl("#stage");
-    const coverWrap = requireEl(".cover-wrap");
-    const cover = requireEl("#cover");
-    const coverRes = requireEl("#cover-res");
-    const paletteStrip = requireEl("#colorthief-palette");
-    const debug = {
-      enabled: requireEl("#dbg-enabled"),
-      title: requireEl("#dbg-title"),
-      artist: requireEl("#dbg-artist"),
-      subTitle: requireEl("#dbg-subtitle"),
-      albumTitle: requireEl("#dbg-album-title"),
-      albumArtist: requireEl("#dbg-album-artist"),
-      genres: requireEl("#dbg-genres"),
-      contentType: requireEl("#dbg-content-type"),
-      playback: requireEl("#dbg-playback"),
-      thumbInfo: requireEl("#dbg-thumb-info"),
-      primaryColor: requireEl("#dbg-primary"),
-      secondaryColor: requireEl("#dbg-secondary"),
-      tertiaryColor: requireEl("#dbg-tertiary"),
-      textColor: requireEl("#dbg-text"),
-      highContrastColor: requireEl("#dbg-high-contrast"),
-      timeline: requireEl("#dbg-timeline"),
-      audio: requireEl("#dbg-audio"),
-      localRes: requireEl("#dbg-local-res"),
-      localDominant: requireEl("#dbg-local-dominant"),
-      events: requireEl("#dbg-events")
-    };
-    const gridReadout = requireEl("#ctl-grid");
-    const exposureReadout = requireEl("#ctl-exposure-val");
-    const ascii = createAsciiRenderer(requireEl("#crt-mount"), {
-      onGridChange: (grid) => {
-        gridReadout.textContent = grid ? `${grid.cols}\xD7${grid.rows} (${(grid.cols * grid.rows).toLocaleString()})` : "\u2014";
-      },
-      onExposureChange: (exposure) => {
-        exposureReadout.textContent = exposure ? `${exposure.low.toFixed(2)} \u2013 ${exposure.high.toFixed(2)}` : "\u2014";
-      },
-      onAudioChange: (audio) => {
-        debug.audio.textContent = audio.active ? `B:${audio.bass.toFixed(2)} M:${audio.mid.toFixed(2)} T:${audio.treble.toFixed(2)} K:${audio.beat.toFixed(2)}` : "silent";
-      }
-    });
-    bindAsciiControls(ascii, stage, DEFAULT_ASCII_SETTINGS);
+    const ascii = createAsciiRenderer(requireEl("#crt-mount"));
+    bindAsciiControls(ascii);
     window.addEventListener("resize", () => ascii.resize());
+    const cover = new Image();
     const colorThief = typeof ColorThief === "function" ? new ColorThief() : null;
     let activeState = null;
     let rafId = null;
     let lastRenderedSrc = "";
     let lastHudSyncMs = 0;
-    function setColorRow(el, hex) {
-      const valid = safeColor(hex, "");
-      el.textContent = displayValue(hex);
-      el.style.setProperty("--swatch", valid || "transparent");
-      el.dataset.hasColor = String(Boolean(valid));
-    }
-    function renderPaletteStrip(state2) {
-      const { colorThiefDominant, colorThiefPalette } = state2.local;
-      paletteStrip.replaceChildren();
-      const entries = [];
-      if (colorThiefDominant) {
-        entries.push({ hex: colorThiefDominant, tag: "dom" });
-      }
-      colorThiefPalette.forEach((hex, idx) => {
-        entries.push({ hex, tag: String(idx + 1) });
-      });
-      if (entries.length === 0) {
-        const empty = document.createElement("div");
-        empty.className = "palette-empty";
-        empty.textContent = "no palette";
-        paletteStrip.appendChild(empty);
-        return;
-      }
-      for (const entry of entries) {
-        const item = document.createElement("div");
-        item.className = "swatch-row";
-        const chip = document.createElement("span");
-        chip.className = "swatch-chip";
-        chip.style.backgroundColor = entry.hex;
-        const label = document.createElement("span");
-        label.className = "swatch-label";
-        label.textContent = `${entry.tag} ${entry.hex}`;
-        item.append(chip, label);
-        paletteStrip.appendChild(item);
-      }
-    }
     function extractFromLoadedCover(state2) {
       if (!cover.complete || cover.naturalWidth === 0) return;
       state2.local.naturalWidth = cover.naturalWidth;
@@ -3136,7 +2983,6 @@ void main() {
         ].filter(Boolean)
       );
       ascii.setImage(cover);
-      render(state2);
     }
     cover.addEventListener("load", () => {
       if (activeState && activeState.thumbnail.src) {
@@ -3144,19 +2990,15 @@ void main() {
       }
     });
     function pushTimeline(state2, now) {
-      const { position, duration } = state2.timeline;
+      const { duration } = state2.timeline;
       let progressPct = "t --.--%";
       let clockText = "--:-- / --:--";
       let progressRatio = 0;
       if (duration > 0) {
         const pos = getLivePosition(state2, now);
         progressRatio = Math.min(1, Math.max(0, pos / duration));
-        const pct = progressRatio * 100;
-        progressPct = `t ${pct.toFixed(2)}%`;
+        progressPct = `t ${(progressRatio * 100).toFixed(2)}%`;
         clockText = `${formatTime(pos)} / ${formatTime(duration)}`;
-        debug.timeline.textContent = `${pos.toFixed(1)}s / ${duration.toFixed(1)}s (raw=${position.toFixed(1)}s)`;
-      } else {
-        debug.timeline.textContent = `pos=${position}s / dur=${duration}s`;
       }
       const enabled = state2.status.enabled !== false;
       ascii.setHud({
@@ -3205,41 +3047,18 @@ void main() {
         enabled && state2.playback.state === "paused"
       );
       const hasCover = Boolean(state2.thumbnail.src);
-      coverWrap.dataset.hasCover = String(hasCover);
       if (state2.thumbnail.src !== lastRenderedSrc) {
         lastRenderedSrc = state2.thumbnail.src;
         if (hasCover) {
           cover.src = state2.thumbnail.src;
           if (cover.complete && cover.naturalWidth > 0) {
             extractFromLoadedCover(state2);
-            return;
           }
         } else {
-          cover.removeAttribute("src");
+          cover.src = "";
           ascii.clear();
         }
       }
-      const resText = state2.local.naturalWidth > 0 ? `${state2.local.naturalWidth}\xD7${state2.local.naturalHeight}` : "\u2014";
-      coverRes.textContent = resText;
-      debug.enabled.textContent = displayValue(state2.status.enabled);
-      debug.title.textContent = displayValue(state2.properties.title);
-      debug.artist.textContent = displayValue(state2.properties.artist);
-      debug.subTitle.textContent = displayValue(state2.properties.subTitle);
-      debug.albumTitle.textContent = displayValue(state2.properties.albumTitle);
-      debug.albumArtist.textContent = displayValue(state2.properties.albumArtist);
-      debug.genres.textContent = displayValue(state2.properties.genres);
-      debug.contentType.textContent = displayValue(state2.properties.contentType);
-      debug.playback.textContent = `${state2.playback.state} (raw=${displayValue(state2.playback.rawState)})`;
-      debug.thumbInfo.textContent = hasCover ? `base64 (${state2.thumbnail.src.length.toLocaleString()} chars)` : "empty";
-      setColorRow(debug.primaryColor, state2.thumbnail.primaryColor);
-      setColorRow(debug.secondaryColor, state2.thumbnail.secondaryColor);
-      setColorRow(debug.tertiaryColor, state2.thumbnail.tertiaryColor);
-      setColorRow(debug.textColor, state2.thumbnail.textColor);
-      setColorRow(debug.highContrastColor, state2.thumbnail.highContrastColor);
-      debug.localRes.textContent = resText;
-      setColorRow(debug.localDominant, state2.local.colorThiefDominant ?? "");
-      debug.events.textContent = state2.debugEvents.join("\n") || "\u2014";
-      renderPaletteStrip(state2);
       const now = performance.now();
       lastHudSyncMs = now;
       pushTimeline(state2, now);

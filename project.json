@@ -1,57 +1,18 @@
 {
+	"contentrating": "Everyone",
+	"description": "Real-time WebGL2 ASCII album cover renderer with CRT phosphor bloom, VHS distortion, audio and mouse reactivity, track transitions, and animated idle screens. Enable Media Integration in Wallpaper Engine settings to display now-playing artwork.",
 	"file": "index.html",
 	"general": {
 		"supportsaudioprocessing": true,
 		"properties": {
-			"showDebug": {
+			"sectionAscii": {
 				"order": 0,
-				"text": "Show Debug Panel",
-				"type": "bool",
-				"value": false
-			},
-			"captionStyle": {
-				"order": 1,
-				"text": "Track Caption",
-				"type": "combo",
-				"value": "swatches",
-				"options": [
-					{ "label": "Off", "value": "off" },
-					{ "label": "Text + t%", "value": "text" },
-					{ "label": "Text + Swatches + t%", "value": "swatches" },
-					{ "label": "Text + Progress Bar", "value": "bar" },
-					{ "label": "Text + Equalizer + Bar", "value": "eqbar" }
-				]
-			},
-			"ambientWash": {
-				"order": 2,
-				"text": "Ambient Wash (%)",
-				"type": "slider",
-				"value": 75,
-				"min": 0,
-				"max": 150,
-				"editable": true
-			},
-			"cellSize": {
-				"order": 3,
-				"text": "Cell Size (px)",
-				"type": "slider",
-				"value": 10,
-				"min": 5,
-				"max": 20,
-				"editable": true
-			},
-			"saturation": {
-				"order": 4,
-				"text": "Saturation (%, 0 = black and white)",
-				"type": "slider",
-				"value": 125,
-				"min": 0,
-				"max": 200,
-				"editable": true
+				"text": "<h4>ASCII &amp; Color</h4>",
+				"type": "text"
 			},
 			"rampStyle": {
-				"order": 5,
-				"text": "ASCII Ramp Style",
+				"order": 1,
+				"text": "ASCII Style",
 				"type": "combo",
 				"value": "code",
 				"options": [
@@ -63,8 +24,77 @@
 					{ "label": "Binary", "value": "binary" }
 				]
 			},
-			"transitionStyle": {
+			"cellSize": {
+				"order": 2,
+				"text": "Cell Size (px)",
+				"type": "slider",
+				"value": 10,
+				"min": 5,
+				"max": 20,
+				"editable": true
+			},
+			"saturation": {
+				"order": 3,
+				"text": "Saturation (%)",
+				"type": "slider",
+				"value": 125,
+				"min": 0,
+				"max": 200,
+				"editable": true
+			},
+			"ambientWash": {
+				"order": 4,
+				"text": "Ambient Glow (%)",
+				"type": "slider",
+				"value": 75,
+				"min": 0,
+				"max": 150,
+				"editable": true
+			},
+			"sectionCaption": {
+				"order": 5,
+				"text": "<h4>Track Caption</h4>",
+				"type": "text"
+			},
+			"captionStyle": {
 				"order": 6,
+				"text": "Track Caption",
+				"type": "combo",
+				"value": "percent",
+				"options": [
+					{ "label": "Off", "value": "off" },
+					{ "label": "Text + Percent", "value": "percent" },
+					{ "label": "Text + Progress Bar", "value": "bar" }
+				]
+			},
+			"showCaptionSwatches": {
+				"condition": "captionStyle.value != 'off'",
+				"order": 7,
+				"text": "Show Color Swatches",
+				"type": "bool",
+				"value": true
+			},
+			"showCaptionEq": {
+				"condition": "captionStyle.value != 'off'",
+				"order": 8,
+				"text": "Show Mini Equalizer",
+				"type": "bool",
+				"value": false
+			},
+			"showAlbumTitle": {
+				"condition": "captionStyle.value != 'off'",
+				"order": 9,
+				"text": "Show Album Title",
+				"type": "bool",
+				"value": false
+			},
+			"sectionIdle": {
+				"order": 10,
+				"text": "<h4>Transitions &amp; Idle</h4>",
+				"type": "text"
+			},
+			"transitionStyle": {
+				"order": 11,
 				"text": "Track Transition",
 				"type": "combo",
 				"value": "scanline",
@@ -76,8 +106,8 @@
 				]
 			},
 			"idleMode": {
-				"order": 7,
-				"text": "Idle Animation",
+				"order": 12,
+				"text": "Idle Screen",
 				"type": "combo",
 				"value": "prompt",
 				"options": [
@@ -89,13 +119,19 @@
 				]
 			},
 			"idleColor": {
-				"order": 8,
+				"condition": "idleMode.value != 'off'",
+				"order": 13,
 				"text": "Idle Color",
 				"type": "color",
 				"value": "0.42 0.72 1"
 			},
+			"sectionCrt": {
+				"order": 14,
+				"text": "<h4>CRT &amp; Reactivity</h4>",
+				"type": "text"
+			},
 			"bloom": {
-				"order": 9,
+				"order": 15,
 				"text": "Bloom (%)",
 				"type": "slider",
 				"value": 55,
@@ -104,7 +140,7 @@
 				"editable": true
 			},
 			"fisheye": {
-				"order": 10,
+				"order": 16,
 				"text": "Fisheye Curve (%)",
 				"type": "slider",
 				"value": 22,
@@ -113,8 +149,8 @@
 				"editable": true
 			},
 			"vhs": {
-				"order": 11,
-				"text": "VHS Grain & Wave (%)",
+				"order": 17,
+				"text": "VHS Effect (%)",
 				"type": "slider",
 				"value": 35,
 				"min": 0,
@@ -122,7 +158,7 @@
 				"editable": true
 			},
 			"audioReactivity": {
-				"order": 12,
+				"order": 18,
 				"text": "Audio Reactivity (%)",
 				"type": "slider",
 				"value": 75,
@@ -131,25 +167,21 @@
 				"editable": true
 			},
 			"mouseSpotlight": {
-				"order": 13,
+				"order": 19,
 				"text": "Mouse Spotlight",
 				"type": "bool",
 				"value": true
 			},
-			"showAlbumTitle": {
-				"order": 14,
-				"text": "Show Album Title",
-				"type": "bool",
-				"value": false
-			},
 			"schemecolor": {
-				"order": 15,
+				"order": 20,
 				"text": "ui_browse_properties_scheme_color",
 				"type": "color",
 				"value": "0 0 0"
 			}
 		}
 	},
+	"preview": "preview.jpg",
+	"tags": ["Music", "Abstract", "Retro", "Technology"],
 	"title": "ASCII Media",
 	"type": "web"
 }

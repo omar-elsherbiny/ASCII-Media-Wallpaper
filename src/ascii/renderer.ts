@@ -31,16 +31,9 @@ import { BLOOM_FRAGMENT_SHADER, COMPOSITE_FRAGMENT_SHADER } from './postShaders'
 import { FRAGMENT_SHADER, VERTEX_SHADER } from './shaders';
 
 const VIEWPORT_FILL = 0.84;
-const DOCK_RESERVED_CSS_PX = 388;
 const CAPTION_RESERVED_CSS_PX = 34;
-const IDLE_FAST_FRAME_MS = 33; // ~30 fps for animated Matrix / Waves / VHS idle
+const IDLE_FAST_FRAME_MS = 33; // ~30 fps for animated Torus / Scope / Static / VHS idle
 const IDLE_PROMPT_FRAME_MS = 250; // 4 Hz for standby Terminal Prompt without VHS
-
-export interface AsciiRendererOptions {
-  onGridChange?: (grid: Grid | null) => void;
-  onExposureChange?: (exposure: Exposure | null) => void;
-  onAudioChange?: (audio: AudioFrame) => void;
-}
 
 export interface AsciiRenderer {
   setImage(img: HTMLImageElement): void;
@@ -48,7 +41,6 @@ export interface AsciiRenderer {
   setHud(hud: Omit<HudState, 'swatches' | 'accent'>): void;
   setAudioSamples(bins: ArrayLike<number>): void;
   setPlaybackState(playing: boolean, paused: boolean): void;
-  setDebugOpen(open: boolean): void;
   updateSettings(patch: Partial<AsciiSettings>): void;
   resize(): void;
   clear(): void;
@@ -60,7 +52,6 @@ const NOOP_RENDERER: AsciiRenderer = {
   setHud() {},
   setAudioSamples() {},
   setPlaybackState() {},
-  setDebugOpen() {},
   updateSettings() {},
   resize() {},
   clear() {},
@@ -273,10 +264,7 @@ function lerpRgb(cur: Rgb01, dst: Rgb01, alpha: number): boolean {
   return moved;
 }
 
-export function createAsciiRenderer(
-  mount: HTMLElement,
-  options: AsciiRendererOptions
-): AsciiRenderer {
+export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
   mount.dataset.hasImage = 'false';
 
   const canvas = document.createElement('canvas');
@@ -327,7 +315,6 @@ export function createAsciiRenderer(
   let atlas: GlyphAtlas | null = null;
   let atlasStale = true;
   let grid: Grid | null = null;
-  let debugOpen = false;
   let playing = false;
   let paused = false;
 
@@ -374,7 +361,6 @@ export function createAsciiRenderer(
   let lastTimeSec = 0;
   let idleTimeSec = 0;
   let audioTimeSec = 0;
-  let lastAudioUiMs = 0;
 
   const audioAnalyzer = createAudioAnalyzer();
   const mouseTracker = createMouseTracker();
@@ -474,7 +460,6 @@ export function createAsciiRenderer(
     width: number;
     height: number;
     ratio: number;
-    rightReserve: number;
     rect: CoverRect | null;
     prevRect: CoverRect | null;
   } {
@@ -494,7 +479,6 @@ export function createAsciiRenderer(
     sizeTarget(gl, res.fboBloomA, bw, bh);
     sizeTarget(gl, res.fboBloomB, bw, bh);
 
-    const rightReserve = debugOpen ? Math.round(DOCK_RESERVED_CSS_PX * ratio) : 0;
     const captionReserve =
       settings.captionStyle !== 'off' ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
 
@@ -508,17 +492,14 @@ export function createAsciiRenderer(
             a.cellW,
             a.cellH,
             VIEWPORT_FILL,
-            rightReserve,
+            0,
             captionReserve
           )
         : null;
 
     if (!image) {
-      if (grid !== null) {
-        grid = null;
-        options.onGridChange?.(null);
-      }
-      return { width: w, height: h, ratio, rightReserve, rect: null, prevRect };
+      grid = null;
+      return { width: w, height: h, ratio, rect: null, prevRect };
     }
 
     const rect = computeCoverRect(
@@ -529,17 +510,16 @@ export function createAsciiRenderer(
       a.cellW,
       a.cellH,
       VIEWPORT_FILL,
-      rightReserve,
+      0,
       captionReserve
     );
 
     if (!grid || grid.cols !== rect.cols || grid.rows !== rect.rows) {
       grid = { cols: rect.cols, rows: rect.rows };
-      options.onGridChange?.(grid);
       sceneDirty = true;
     }
 
-    return { width: w, height: h, ratio, rightReserve, rect, prevRect };
+    return { width: w, height: h, ratio, rect, prevRect };
   }
 
   function syncHudTexture(
@@ -547,7 +527,6 @@ export function createAsciiRenderer(
     w: number,
     h: number,
     ratio: number,
-    rightReserve: number,
     rect: CoverRect | null,
     idleAlpha: number
   ): void {
@@ -575,6 +554,8 @@ export function createAsciiRenderer(
       },
       {
         captionStyle: settings.captionStyle,
+        showCaptionSwatches: settings.showCaptionSwatches,
+        showCaptionEq: settings.showCaptionEq,
         saturation: settings.saturation,
         captionReveal,
         hudDimAlpha: computeHudDimAlpha(currentCoverAlpha),
@@ -583,7 +564,6 @@ export function createAsciiRenderer(
         idleColor: settings.idleColor,
         promptCursorOn: cursorOn,
         clock24: formatClock24(new Date()),
-        rightReservePx: rightReserve,
         showAlbumTitle: settings.showAlbumTitle,
         miniEq: [
           audioFrame.bass,
@@ -608,7 +588,6 @@ export function createAsciiRenderer(
     a: GlyphAtlas,
     w: number,
     h: number,
-    rightReserve: number,
     rect: CoverRect | null,
     prevRect: CoverRect | null,
     transProgress: number,
@@ -677,8 +656,7 @@ export function createAsciiRenderer(
     gl.uniform1i(u.u_idleMode, IDLE_MODE_ID[settings.idleMode]);
     gl.uniform1f(u.u_idleTime, idleTimeSec);
     gl.uniform1f(u.u_idleAlpha, idleAlpha);
-    const idleCenterX = Math.max(0.25, ((w - rightReserve) * 0.5) / Math.max(1, w));
-    gl.uniform1f(u.u_idleCenterX, idleCenterX);
+    gl.uniform1f(u.u_idleCenterX, 0.5);
     gl.uniform3f(u.u_idleColor, ...settings.idleColor);
 
     gl.uniform3f(u.u_washA, ...currentWash[0]);
@@ -819,11 +797,6 @@ export function createAsciiRenderer(
     if (audioFrame.active) audioWakePending = false;
     if (mouseFrame.active > 0) mouseWakePending = false;
 
-    if (options.onAudioChange && now - lastAudioUiMs >= 120) {
-      lastAudioUiMs = now;
-      options.onAudioChange(audioFrame);
-    }
-
     const liveAudio = audioFrame.active && settings.audioReactivity > 0;
     const liveMouse = mouseFrame.active > 0 && settings.mouseSpotlight;
     if (liveAudio) {
@@ -883,21 +856,25 @@ export function createAsciiRenderer(
 
     gl.bindVertexArray(res.vao);
     const a = ensureAtlas();
-    const { width: w, height: h, ratio, rightReserve, rect, prevRect } = layout(a);
+    const { width: w, height: h, ratio, rect, prevRect } = layout(a);
 
-    syncHudTexture(now, w, h, ratio, rightReserve, rect, idleAlpha);
+    syncHudTexture(now, w, h, ratio, rect, idleAlpha);
     if (sceneDirty) {
-      renderScenePass(a, w, h, rightReserve, rect, prevRect, transProgress, idleAlpha);
+      renderScenePass(a, w, h, rect, prevRect, transProgress, idleAlpha);
     }
     if (bloomDirty && settings.bloom > 0) renderBloomPass();
     renderCompositePass(w, h, lastTimeSec);
+  }
+
+  function captionEqActive(): boolean {
+    return settings.captionStyle !== 'off' && settings.showCaptionEq;
   }
 
   function shouldAnimate(): boolean {
     if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning) return true;
     if (
       (audioFrame.active || audioWakePending) &&
-      (settings.audioReactivity > 0 || settings.captionStyle === 'eqbar')
+      (settings.audioReactivity > 0 || captionEqActive())
     ) {
       return true;
     }
@@ -912,7 +889,7 @@ export function createAsciiRenderer(
   function getMinFrameGapMs(): number {
     const liveAudio =
       (audioFrame.active || audioWakePending) &&
-      (settings.audioReactivity > 0 || settings.captionStyle === 'eqbar');
+      (settings.audioReactivity > 0 || captionEqActive());
     const liveMouse = (mouseFrame.active > 0 || mouseWakePending) && settings.mouseSpotlight;
     if (
       transActive ||
@@ -1022,7 +999,6 @@ export function createAsciiRenderer(
 
       image = img;
       exposure = measureExposure(img);
-      options.onExposureChange?.(exposure);
       uploadImage();
       updateWashTarget();
 
@@ -1087,7 +1063,7 @@ export function createAsciiRenderer(
     },
 
     setAudioSamples(bins) {
-      if (settings.audioReactivity <= 0 && settings.captionStyle !== 'eqbar') return;
+      if (settings.audioReactivity <= 0 && !captionEqActive()) return;
       audioAnalyzer.ingest(bins);
       let hasEnergy = false;
       for (let i = 0; i < bins.length && i < 128; i++) {
@@ -1116,13 +1092,6 @@ export function createAsciiRenderer(
       scheduleDraw();
     },
 
-    setDebugOpen(open) {
-      if (debugOpen === open) return;
-      debugOpen = open;
-      sceneDirty = true;
-      scheduleDraw();
-    },
-
     updateSettings(patch) {
       const sceneChanged =
         (patch.cellSize !== undefined && patch.cellSize !== settings.cellSize) ||
@@ -1130,6 +1099,8 @@ export function createAsciiRenderer(
         (patch.rampStyle !== undefined && patch.rampStyle !== settings.rampStyle) ||
         (patch.idleMode !== undefined && patch.idleMode !== settings.idleMode) ||
         (patch.captionStyle !== undefined && patch.captionStyle !== settings.captionStyle) ||
+        (patch.showCaptionSwatches !== undefined && patch.showCaptionSwatches !== settings.showCaptionSwatches) ||
+        (patch.showCaptionEq !== undefined && patch.showCaptionEq !== settings.showCaptionEq) ||
         (patch.ambientWash !== undefined && patch.ambientWash !== settings.ambientWash) ||
         (patch.audioReactivity !== undefined && patch.audioReactivity !== settings.audioReactivity) ||
         (patch.mouseSpotlight !== undefined && patch.mouseSpotlight !== settings.mouseSpotlight) ||
@@ -1201,8 +1172,6 @@ export function createAsciiRenderer(
       sceneDirty = true;
       bloomDirty = true;
       mount.dataset.hasImage = 'false';
-      options.onGridChange?.(null);
-      options.onExposureChange?.(null);
       syncLoop();
       scheduleDraw();
     },
