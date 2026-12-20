@@ -1,5 +1,5 @@
 import { CaptionStyle, FONT_STACK, IdleMode } from './config';
-import { formatTextProgressBar, sliceTypewriter } from './math';
+import { formatCaptionSuffix, formatTextProgressBar, sliceTypewriter } from './math';
 import type { CoverRect, Rgb01 } from './math';
 
 const BAR_SLOTS = 12;
@@ -10,6 +10,7 @@ export interface HudState {
   paused: boolean;
   title: string;
   artist: string;
+  albumTitle: string;
   progressPct: string;
   clockText: string;
   progressRatio: number;
@@ -27,6 +28,7 @@ export interface HudPaintOptions {
   promptCursorOn: boolean;
   clock24: string;
   rightReservePx: number;
+  showAlbumTitle: boolean;
   miniEq: readonly [number, number, number, number];
 }
 
@@ -167,6 +169,61 @@ export function createHudOverlay(): HudOverlay {
     }
   }
 
+  function paintStaticBadge(
+    width: number,
+    height: number,
+    dpr: number,
+    opts: HudPaintOptions
+  ): void {
+    const alpha = Math.min(1, Math.max(0, opts.idleAlpha));
+    if (alpha <= 0.01) return;
+
+    const mainPx = Math.round(13 * dpr);
+    const subPx = Math.round(10 * dpr);
+    const label = '[ NO SIGNAL // CH-03 ]';
+    const subLabel = `STANDBY · ${opts.clock24}`;
+
+    ctx.font = `${mainPx}px ${FONT_STACK}`;
+    const mainW = ctx.measureText(label).width;
+    const dotSize = Math.round(5 * dpr);
+    const dotGap = Math.round(10 * dpr);
+    const padX = Math.round(22 * dpr);
+    const padY = Math.round(14 * dpr);
+    const boxW = Math.round(mainW + dotSize + dotGap + padX * 2);
+    const boxH = Math.round(mainPx + subPx + Math.round(10 * dpr) + padY * 2);
+
+    const usableW = Math.max(boxW + 20 * dpr, width - opts.rightReservePx);
+    const boxX = Math.round((usableW - boxW) / 2);
+    const boxY = Math.round((height - boxH) / 2);
+
+    const coolRgb = applySaturation([0.66, 0.84, 1.0], opts.saturation);
+    const amberRgb = applySaturation([0.96, 0.64, 0.28], opts.saturation);
+
+    // Subtle dark-glass terminal panel behind badge so snow never muddies text
+    ctx.fillStyle = `rgba(6, 8, 13, ${0.78 * alpha})`;
+    ctx.fillRect(boxX, boxY, boxW, boxH);
+    ctx.strokeStyle = toCssRgb(coolRgb, 0.36 * alpha);
+    ctx.lineWidth = Math.max(1, Math.round(1 * dpr));
+    ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1);
+
+    const rowY = boxY + padY + Math.round(mainPx * 0.52);
+    const rowStartX = boxX + padX;
+    ctx.fillStyle = toCssRgb(amberRgb, (opts.promptCursorOn ? 0.95 : 0.28) * alpha);
+    ctx.beginPath();
+    ctx.arc(rowStartX + dotSize / 2, rowY, dotSize / 2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = `rgba(232, 240, 252, ${0.92 * alpha})`;
+    ctx.fillText(label, rowStartX + dotSize + dotGap, rowY);
+
+    ctx.font = `${subPx}px ${FONT_STACK}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = `rgba(170, 186, 212, ${0.62 * alpha})`;
+    ctx.fillText(subLabel, boxX + boxW / 2, boxY + boxH - padY - Math.round(subPx * 0.42));
+  }
+
   function paint(
     width: number,
     height: number,
@@ -187,6 +244,8 @@ export function createHudOverlay(): HudOverlay {
     const showMiniEq = showTrackHud && opts.captionStyle === 'eqbar';
     const showPromptIdle =
       !hud.hasImage && opts.idleMode === 'prompt' && opts.idleAlpha > 0.01;
+    const showStaticIdle =
+      !hud.hasImage && opts.idleMode === 'static' && opts.idleAlpha > 0.01;
 
     const eqKey = showMiniEq
       ? opts.miniEq.map((v) => Math.round(v * 10)).join(',')
@@ -201,8 +260,11 @@ export function createHudOverlay(): HudOverlay {
         : '';
 
     const textBar = isBarMode ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS) : null;
+    const suffix = showTrackHud
+      ? formatCaptionSuffix(hud.title, hud.artist, hud.albumTitle, opts.showAlbumTitle)
+      : '';
     const typed = showTrackHud
-      ? sliceTypewriter(hud.title, hud.artist, opts.captionReveal)
+      ? sliceTypewriter(hud.title, hud.artist, opts.captionReveal, suffix)
       : null;
 
     let nextKey: string;
@@ -222,9 +284,9 @@ export function createHudOverlay(): HudOverlay {
         swatchKey,
         eqKey,
       ].join('|');
-    } else if (showPromptIdle) {
+    } else if (showPromptIdle || showStaticIdle) {
       nextKey = [
-        'prompt',
+        showPromptIdle ? 'prompt' : 'static',
         width,
         height,
         dpr,
@@ -245,6 +307,10 @@ export function createHudOverlay(): HudOverlay {
 
     if (showPromptIdle) {
       paintIdlePrompt(width, height, dpr, opts);
+      return true;
+    }
+    if (showStaticIdle) {
+      paintStaticBadge(width, height, dpr, opts);
       return true;
     }
 

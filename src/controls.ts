@@ -22,7 +22,7 @@ const TRANSITION_STYLES: readonly TransitionStyle[] = [
   'beam',
   'signal',
 ];
-const IDLE_MODES: readonly IdleMode[] = ['off', 'prompt', 'matrix', 'waves'];
+const IDLE_MODES: readonly IdleMode[] = ['off', 'prompt', 'torus', 'scope', 'static'];
 const CAPTION_STYLES: readonly CaptionStyle[] = ['off', 'text', 'swatches', 'bar', 'eqbar'];
 
 const PCT_SLIDERS = [
@@ -57,6 +57,8 @@ export function bindAsciiControls(
     vhs: requireEl<HTMLElement>('#ctl-vhs-val'),
     audioReactivity: requireEl<HTMLElement>('#ctl-audioReactivity-val'),
     mouseSpotlight: requireEl<HTMLElement>('#ctl-mouseSpotlight-val'),
+    showAlbumTitle: requireEl<HTMLElement>('#ctl-showAlbumTitle-val'),
+    retroTvOverlay: requireEl<HTMLElement>('#ctl-retroTvOverlay-val'),
   };
 
   function syncReadouts(): void {
@@ -72,6 +74,8 @@ export function bindAsciiControls(
     readouts.vhs.textContent = current.vhs.toFixed(2);
     readouts.audioReactivity.textContent = current.audioReactivity.toFixed(2);
     readouts.mouseSpotlight.textContent = String(current.mouseSpotlight);
+    readouts.showAlbumTitle.textContent = String(current.showAlbumTitle);
+    readouts.retroTvOverlay.textContent = String(current.retroTvOverlay);
   }
 
   stage.dataset.debug = 'false';
@@ -122,6 +126,16 @@ export function bindAsciiControls(
       const spotlight = props.mouseSpotlight?.value;
       if (typeof spotlight === 'boolean') {
         patch.mouseSpotlight = spotlight;
+      }
+
+      const albumToggle = props.showAlbumTitle?.value;
+      if (typeof albumToggle === 'boolean') {
+        patch.showAlbumTitle = albumToggle;
+      }
+
+      const tvOverlay = props.retroTvOverlay?.value;
+      if (typeof tvOverlay === 'boolean') {
+        patch.retroTvOverlay = tvOverlay;
       }
 
       const debug = props.showDebug?.value;

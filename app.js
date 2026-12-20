@@ -381,7 +381,9 @@
     fisheye: 0.22,
     vhs: 0.35,
     audioReactivity: 0.75,
-    mouseSpotlight: true
+    mouseSpotlight: true,
+    showAlbumTitle: false,
+    retroTvOverlay: false
   };
   var TUNING = {
     /** S-curve strength after exposure. 1 = off. */
@@ -642,9 +644,21 @@
     const x = Number.isFinite(t) ? Math.min(1, Math.max(0, t)) : 1;
     return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
   }
-  function sliceTypewriter(title, artist, progress) {
+  function formatCaptionSuffix(title, artist, albumTitle, showAlbum) {
+    const parts = [];
+    const a = artist.trim();
+    if (a) parts.push(` \xB7 ${a}`);
+    if (showAlbum) {
+      const alb = albumTitle.trim();
+      if (alb && alb.toLowerCase() !== title.trim().toLowerCase()) {
+        parts.push(` [${alb}]`);
+      }
+    }
+    return parts.join("");
+  }
+  function sliceTypewriter(title, artist, progress, suffixOverride) {
     const safeTitle = title || "\u2014";
-    const safeArtist = artist ? ` \xB7 ${artist}` : "";
+    const safeArtist = suffixOverride ?? (artist ? ` \xB7 ${artist}` : "");
     const p = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 1;
     if (p >= 1) {
       return { titleShown: safeTitle, artistShown: safeArtist, showCursor: false };
@@ -809,6 +823,46 @@
         ctx.fillRect(Math.round(x2), Math.round(y2 - curH / 2), curW, curH);
       }
     }
+    function paintStaticBadge(width, height, dpr, opts) {
+      const alpha = Math.min(1, Math.max(0, opts.idleAlpha));
+      if (alpha <= 0.01) return;
+      const mainPx = Math.round(13 * dpr);
+      const subPx = Math.round(10 * dpr);
+      const label = "[ NO SIGNAL // CH-03 ]";
+      const subLabel = `STANDBY \xB7 ${opts.clock24}`;
+      ctx.font = `${mainPx}px ${FONT_STACK}`;
+      const mainW = ctx.measureText(label).width;
+      const dotSize = Math.round(5 * dpr);
+      const dotGap = Math.round(10 * dpr);
+      const padX = Math.round(22 * dpr);
+      const padY = Math.round(14 * dpr);
+      const boxW = Math.round(mainW + dotSize + dotGap + padX * 2);
+      const boxH = Math.round(mainPx + subPx + Math.round(10 * dpr) + padY * 2);
+      const usableW = Math.max(boxW + 20 * dpr, width - opts.rightReservePx);
+      const boxX = Math.round((usableW - boxW) / 2);
+      const boxY = Math.round((height - boxH) / 2);
+      const coolRgb = applySaturation([0.66, 0.84, 1], opts.saturation);
+      const amberRgb = applySaturation([0.96, 0.64, 0.28], opts.saturation);
+      ctx.fillStyle = `rgba(6, 8, 13, ${0.78 * alpha})`;
+      ctx.fillRect(boxX, boxY, boxW, boxH);
+      ctx.strokeStyle = toCssRgb(coolRgb, 0.36 * alpha);
+      ctx.lineWidth = Math.max(1, Math.round(1 * dpr));
+      ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1);
+      const rowY = boxY + padY + Math.round(mainPx * 0.52);
+      const rowStartX = boxX + padX;
+      ctx.fillStyle = toCssRgb(amberRgb, (opts.promptCursorOn ? 0.95 : 0.28) * alpha);
+      ctx.beginPath();
+      ctx.arc(rowStartX + dotSize / 2, rowY, dotSize / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.textBaseline = "middle";
+      ctx.textAlign = "left";
+      ctx.fillStyle = `rgba(232, 240, 252, ${0.92 * alpha})`;
+      ctx.fillText(label, rowStartX + dotSize + dotGap, rowY);
+      ctx.font = `${subPx}px ${FONT_STACK}`;
+      ctx.textAlign = "center";
+      ctx.fillStyle = `rgba(170, 186, 212, ${0.62 * alpha})`;
+      ctx.fillText(subLabel, boxX + boxW / 2, boxY + boxH - padY - Math.round(subPx * 0.42));
+    }
     function paint(width, height, dpr, rect, hud, opts) {
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
@@ -819,10 +873,12 @@
       const isBarMode = showTrackHud && (opts.captionStyle === "bar" || opts.captionStyle === "eqbar");
       const showMiniEq = showTrackHud && opts.captionStyle === "eqbar";
       const showPromptIdle = !hud.hasImage && opts.idleMode === "prompt" && opts.idleAlpha > 0.01;
+      const showStaticIdle = !hud.hasImage && opts.idleMode === "static" && opts.idleAlpha > 0.01;
       const eqKey = showMiniEq ? opts.miniEq.map((v) => Math.round(v * 10)).join(",") : "";
       const swatchKey = showTrackHud && opts.captionStyle === "swatches" ? hud.swatches.slice(0, 5).map((c) => c.map((v) => Math.round(v * 255)).join(",")).join(";") : "";
       const textBar = isBarMode ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS) : null;
-      const typed = showTrackHud ? sliceTypewriter(hud.title, hud.artist, opts.captionReveal) : null;
+      const suffix = showTrackHud ? formatCaptionSuffix(hud.title, hud.artist, hud.albumTitle, opts.showAlbumTitle) : "";
+      const typed = showTrackHud ? sliceTypewriter(hud.title, hud.artist, opts.captionReveal, suffix) : null;
       let nextKey;
       if (showTrackHud && rect && typed) {
         nextKey = [
@@ -840,9 +896,9 @@
           swatchKey,
           eqKey
         ].join("|");
-      } else if (showPromptIdle) {
+      } else if (showPromptIdle || showStaticIdle) {
         nextKey = [
-          "prompt",
+          showPromptIdle ? "prompt" : "static",
           width,
           height,
           dpr,
@@ -860,6 +916,10 @@
       ctx.clearRect(0, 0, width, height);
       if (showPromptIdle) {
         paintIdlePrompt(width, height, dpr, opts);
+        return true;
+      }
+      if (showStaticIdle) {
+        paintStaticBadge(width, height, dpr, opts);
         return true;
       }
       if (!showTrackHud || !rect || !typed) return true;
@@ -1033,6 +1093,10 @@ uniform float u_audioBeat;
 uniform float u_audioStrength;
 uniform vec2 u_mouse;
 
+// Experimental Retro TV Overlay (isolated; default 0.0)
+uniform float u_tvOverlay;      // 0.0 = off, 1.0 = on
+uniform int u_ledState;         // 0 = idle amber, 1 = paused dim, 2 = playing green
+
 out vec4 outColor;
 
 float hash12(vec2 p) {
@@ -1052,15 +1116,21 @@ float vhsNoise(vec2 p) {
   );
 }
 
+float roundBoxSdf(vec2 p, vec2 b, float r) {
+  vec2 q = abs(p) - b + vec2(r);
+  return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
 void main() {
   vec2 uv = gl_FragCoord.xy / u_resolution;
-  vec2 centered = uv * 2.0 - 1.0;
-  float r2 = dot(centered, centered);
+  bool tvOn = u_tvOverlay > 0.5;
+  vec2 tvCentered = tvOn ? (uv - 0.5) / vec2(0.92, 0.90) * 2.0 : uv * 2.0 - 1.0;
+  float r2 = dot(tvCentered, tvCentered);
 
-  // 1. Subtle CRT barrel fisheye + micro bass kick breathe across the entire display
-  float k = u_fisheye * 0.14 + u_audioBeat * 0.018 * u_audioStrength;
+  // 1. Subtle CRT barrel fisheye + micro bass kick breathe across the display
+  float k = u_fisheye * 0.14 + (tvOn ? 0.065 : 0.0) + u_audioBeat * 0.018 * u_audioStrength;
   float breathe = 1.0 - u_audioBeat * 0.008 * u_audioStrength;
-  vec2 fishUv = centered * breathe * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
+  vec2 fishUv = tvCentered * breathe * ((1.0 + k * r2) / (1.0 + k * 0.45)) * 0.5 + 0.5;
 
   // Curved screen boundary mask so edges outside [0, 1] fall cleanly to u_bg
   vec2 edge = smoothstep(vec2(0.0), vec2(0.008), fishUv) *
@@ -1129,6 +1199,51 @@ void main() {
   col *= vig;
 
   col = mix(u_bg, max(col, vec3(0.0)), inside);
+
+  // 7. Experimental Retro TV Overlay: rounded glass mask, scanlines, grille, bezel & power LED
+  if (tvOn) {
+    float aspect = u_resolution.x / max(1.0, u_resolution.y);
+    vec2 ap = (uv - 0.5) * vec2(aspect, 1.0);
+    vec2 halfBox = vec2(0.455 * aspect, 0.445);
+    float cornerR = 0.055;
+    float d = roundBoxSdf(ap, halfBox, cornerR);
+
+    // Subtle scanlines & vertical aperture grille inside the CRT glass
+    float scanline = 0.90 + 0.10 * sin(gl_FragCoord.y * 3.14159);
+    float grille = 0.96 + 0.04 * cos(gl_FragCoord.x * 2.0944);
+    col *= scanline * grille;
+
+    // Inner glass corner shadow just inside the bezel lip
+    float innerShadow = smoothstep(-0.042, 0.0, d);
+    col *= mix(1.0, 0.35, innerShadow);
+
+    // Matte dark vintage monitor bezel outside rounded glass mask
+    float bevel = smoothstep(0.0, 0.018, d);
+    float bezelGrain = (hash12(gl_FragCoord.xy * 0.5) - 0.5) * 0.014;
+    vec3 bezelBase = mix(vec3(0.055, 0.062, 0.080), vec3(0.095, 0.106, 0.132), clamp(uv.y, 0.0, 1.0));
+    vec3 bezelCol = (bezelBase + bezelGrain) * mix(0.82, 1.0, bevel);
+
+    // Faint phosphor spill along the inner recessed lip
+    float lipRim = exp(-abs(d - 0.005) * 140.0) * 0.18;
+    bezelCol += vec3(0.32, 0.40, 0.56) * lipRim;
+
+    // Outer recessed chassis edge line
+    float outerEdge = smoothstep(0.036, 0.042, d);
+    bezelCol *= mix(1.0, 0.65, outerEdge);
+
+    // Bottom-right status LED on the bezel
+    vec2 ledPos = vec2(halfBox.x - 0.065, -halfBox.y - 0.026);
+    float ledDist = length(ap - ledPos);
+    vec3 ledTint = u_ledState == 2
+      ? vec3(0.24, 0.96, 0.48)
+      : (u_ledState == 1 ? vec3(0.95, 0.62, 0.18) * 0.55 : vec3(0.95, 0.58, 0.18));
+    float ledCore = smoothstep(0.0065, 0.0025, ledDist);
+    float ledHalo = exp(-ledDist * 75.0) * 0.48;
+    bezelCol += ledTint * (ledCore * 1.15 + ledHalo);
+
+    col = mix(col, bezelCol, smoothstep(-0.003, 0.004, d));
+  }
+
   outColor = vec4(col, 1.0);
 }
 `;
@@ -1181,9 +1296,10 @@ uniform float u_transProgress;  // 0..1
 uniform int u_transKind;        // 0=switch, 1=enter, 2=exit
 uniform float u_transSeed;
 
-uniform int u_idleMode;         // 0=off, 1=prompt, 2=matrix, 3=waves
+uniform int u_idleMode;         // 0=off, 1=prompt, 2=torus, 3=scope, 4=static
 uniform float u_idleTime;
 uniform float u_idleAlpha;
+uniform float u_idleCenterX;    // unobstructed horizontal center (0..1)
 
 uniform vec3 u_washA;           // 3 ColorThief ambient phosphor hues
 uniform vec3 u_washB;
@@ -1245,6 +1361,20 @@ float mouseSpotAt(vec2 px) {
   return exp(-dot(d, d) / (r * r * 0.42)) * clamp(u_mouseActive, 0.0, 1.5);
 }
 
+// Experimental horizontal phosphor streak & blooming scanline underline under cursor.
+float mouseStreakAt(vec2 px) {
+  if (u_mouseActive <= 0.001) return 0.0;
+  float r = mouseRadiusPx();
+  vec2 d = (px - u_mousePx) * vec2(0.42, 1.55);
+  return exp(-dot(d, d) / (r * r * 0.48)) * clamp(u_mouseActive, 0.0, 1.5);
+}
+
+float mouseUnderlineMask(ivec2 inCell) {
+  if (inCell.y == 0) return 1.0;
+  if (inCell.y == 1) return 0.42;
+  return 0.0;
+}
+
 vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
   float breathe = 1.0 + (u_audioMid * 0.36 + u_audioBass * 0.22) * u_audioStrength;
   float effStrength = u_washStrength * breathe;
@@ -1272,11 +1402,23 @@ vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
   }
 
   float spot = mouseSpotAt(fragPx);
-  if (spot > 0.001) {
+  float streak = mouseStreakAt(fragPx);
+  if (spot > 0.001 || streak > 0.001) {
     vec3 halo = mix(vec3(0.05, 0.08, 0.13), u_washA * 0.14, clamp(u_washStrength, 0.0, 1.0));
-    bgOut = clamp(bgOut + applySat(halo) * spot * 0.55, 0.0, 1.0);
+    bgOut = clamp(bgOut + applySat(halo) * (spot * 0.48 + streak * 0.32), 0.0, 1.0);
   }
   return bgOut;
+}
+
+mat2 rot2(float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return mat2(c, -s, s, c);
+}
+
+float torusSdf(vec3 p, float R, float rTube) {
+  vec2 q = vec2(length(p.xz) - R, p.y);
+  return length(q) - rTube;
 }
 
 vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
@@ -1286,88 +1428,146 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
   ivec2 inCell = px - cell * u_cell;
   vec2 cellCenterPx = (vec2(cell) + 0.5) * vec2(u_cell);
   float spot = mouseSpotAt(cellCenterPx);
+  float streak = mouseStreakAt(cellCenterPx);
+  float underline = mouseUnderlineMask(inCell) * streak;
   float audioBoost = u_audioBass * u_audioStrength;
+  float aspect = u_resolution.x / max(1.0, u_resolution.y);
+  vec2 gp = cellCenterPx / u_resolution;
 
+  // Mode 2: 3D ASCII Torus (iconic raymarched SDF donut using active ramp atlas).
   if (u_idleMode == 2) {
-    // Matrix Rain: two falling phosphor green glyph streams per column using active atlas.
-    float totalRows = max(1.0, u_resolution.y / float(u_cell.y));
-    float colIdx = float(cell.x);
-    float row = totalRows - 1.0 - float(cell.y);
-    float span = totalRows + 28.0;
+    vec2 p2 = (gp - vec2(u_idleCenterX, 0.5)) * vec2(aspect, 1.0) * 2.15;
+    vec3 ro = vec3(0.0, 0.0, 2.35);
+    vec3 rd = normalize(vec3(p2, -1.65));
 
-    float bestIntensity = 0.0;
-    float bestHead = 0.0;
-    float bestHash = 0.0;
+    float R = 0.54 + audioBoost * 0.05;
+    float rTube = 0.23 + audioBoost * 0.03;
+    float spinX = u_idleTime * 0.62 + 0.55;
+    float spinY = u_idleTime * 0.39;
+    mat2 rx = rot2(spinX);
+    mat2 ry = rot2(spinY);
 
-    for (int s = 0; s < 2; s++) {
-      float fs = float(s);
-      float colSeed = hash12(vec2(colIdx, 7.31 + fs * 19.7));
-      float speed = (4.2 + colSeed * 6.8) * (s == 0 ? 1.0 : 0.72);
-      float offset = hash12(vec2(colIdx + fs * 31.0, 2.17)) * span;
-      float head = mod(u_idleTime * speed + offset, span) - 4.0;
-      float len = 10.0 + hash12(vec2(colIdx, 3.1 + fs * 11.3)) * 16.0;
-      float dist = head - row;
-
-      if (dist >= 0.0 && dist < len) {
-        float tail = pow(1.0 - dist / len, 1.85);
-        float isHead = step(dist, 1.15);
-        float streamWeight = s == 0 ? 0.68 : 0.36;
-        float strength = tail * streamWeight + isHead * (0.34 + audioBoost * 0.25);
-        if (strength > bestIntensity) {
-          bestIntensity = strength;
-          bestHead = isHead;
-          float phase = floor(u_idleTime * (1.6 + colSeed * 2.2) + hash12(vec2(colIdx, row)) * 11.0);
-          bestHash = hash12(vec2(colIdx + phase * 0.37, row + fs * 5.0));
-        }
+    float t = 0.0;
+    bool hit = false;
+    vec3 hp = vec3(0.0);
+    for (int i = 0; i < 28; i++) {
+      vec3 pos = ro + rd * t;
+      pos.yz = rx * pos.yz;
+      pos.xz = ry * pos.xz;
+      float d = torusSdf(pos, R, rTube);
+      if (d < 0.006) {
+        hit = true;
+        hp = pos;
+        break;
       }
+      t += d;
+      if (t > 4.2) break;
     }
 
-    if (bestIntensity <= 0.001) return baseBg;
+    if (!hit) return baseBg;
 
-    int gIdx = clamp(
-      1 + int(floor(bestHash * float(max(1, u_glyphCount - 1)))),
-      0,
-      max(0, u_glyphCount - 1)
-    );
+    vec2 xz = length(hp.xz) > 0.001 ? normalize(hp.xz) : vec2(1.0, 0.0);
+    vec3 nLocal = normalize(hp - vec3(xz.x * R, 0.0, xz.y * R));
+    // Inverse rotate normal back to camera space for clean key/rim lighting.
+    mat2 iry = rot2(-spinY);
+    mat2 irx = rot2(-spinX);
+    vec3 n = nLocal;
+    n.xz = iry * n.xz;
+    n.yz = irx * n.yz;
+
+    vec3 lightDir = normalize(vec3(0.55, 0.72, 0.85));
+    float diff = max(0.0, dot(n, lightDir));
+    float spec = pow(max(0.0, dot(reflect(-lightDir, n), -rd)), 10.0);
+    float rim = pow(max(0.0, 1.0 - max(0.0, dot(n, -rd))), 2.2);
+    float lit = clamp(0.14 + diff * 0.72 + spec * 0.38 + rim * 0.28 + audioBoost * 0.14 + spot * 0.18, 0.0, 1.0);
+
+    float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
+    float steps = float(max(1, u_glyphCount - 1));
+    int idx = clamp(int(floor(lit * steps + 0.5 + (bayer - 0.5) * 0.55)), 1, max(1, u_glyphCount - 1));
     float cov = texelFetch(
       u_atlas,
-      ivec2(gIdx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
+      ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
       0
     ).a;
 
-    vec3 tailGreen = vec3(0.09, 0.84, 0.36);
-    vec3 headWhiteGreen = vec3(0.82, 1.0, 0.88);
-    vec3 ink = applySat(mix(tailGreen, headWhiteGreen, min(1.0, bestHead + spot * 0.55)));
-    ink = clamp(ink * (1.0 + spot * 0.38 + audioBoost * 0.22), 0.0, 1.0);
-    return mix(baseBg, ink, clamp(cov * (bestIntensity + spot * 0.2) * u_idleAlpha, 0.0, 1.0));
+    vec3 ink = applySat(mix(vec3(0.20, 0.44, 0.82), vec3(0.84, 0.95, 1.0), lit));
+    ink = clamp(ink * (1.0 + spot * 0.35 + audioBoost * 0.2), 0.0, 1.0);
+    vec3 col = mix(baseBg, ink, clamp(cov * (0.45 + 0.55 * lit) * u_idleAlpha, 0.0, 1.0));
+    if (underline > 0.01) {
+      col = mix(col, min(ink * 1.25 + vec3(0.12), vec3(1.0)), clamp(underline * 0.58 * u_idleAlpha, 0.0, 1.0));
+    }
+    return col;
   }
 
-  // u_idleMode == 3: ASCII Waves \u2014 slow drifting cool phosphor white-blue contour waves.
-  vec2 gp = (vec2(cell) * vec2(u_cell)) / u_resolution;
-  float aspect = u_resolution.x / max(1.0, u_resolution.y);
-  vec2 ap = (gp - 0.5) * vec2(aspect, 1.0);
+  // Mode 3: ASCII Oscilloscope \u2014 horizontal dual-trace phosphor carrier wave + graticule.
+  if (u_idleMode == 3) {
+    float xCentered = (gp.x - u_idleCenterX) * 2.0;
+    float env = exp(-xCentered * xCentered * 1.15);
+    float baseAmp = 0.075 + audioBoost * 0.16;
+    float midRipple = u_audioMid * u_audioStrength * 0.08;
+    float hiRipple = u_audioTreble * u_audioStrength * 0.045;
 
-  float w1 = sin(ap.x * 5.0 + u_idleTime * 0.42 + cos(ap.y * 3.2 - u_idleTime * 0.25));
-  float w2 = cos(ap.y * 6.0 - u_idleTime * 0.34 + sin(ap.x * 3.9 + u_idleTime * 0.20));
-  float w3 = sin((ap.x + ap.y) * 3.6 + u_idleTime * 0.29);
-  float field = clamp((w1 + w2 * 0.85 + w3 * 0.65) * 0.22 + 0.42 + audioBoost * 0.14, 0.0, 1.0);
-  float rad = 1.0 - smoothstep(0.22, 1.08, length(ap)) * 0.48;
-  float amp = clamp(smoothstep(0.16, 0.88, field) * rad + spot * 0.14, 0.0, 1.0);
+    float yWave1 = 0.5 + env * (
+      sin(gp.x * 16.0 - u_idleTime * 2.3) * baseAmp +
+      sin(gp.x * 34.0 + u_idleTime * 3.7) * midRipple +
+      sin(gp.x * 62.0 - u_idleTime * 5.2) * hiRipple
+    );
+    float yWave2 = 0.5 + env * (
+      sin(gp.x * 14.0 - u_idleTime * 1.7 + 1.4) * (baseAmp * 0.62) +
+      cos(gp.x * 28.0 - u_idleTime * 2.9) * (midRipple * 0.6)
+    );
 
-  if (amp <= 0.01) return baseBg;
+    float d1 = abs(gp.y - yWave1) * u_resolution.y / float(u_cell.y);
+    float d2 = abs(gp.y - yWave2) * u_resolution.y / float(u_cell.y);
+    float trace1 = smoothstep(2.4, 0.0, d1);
+    float trace2 = smoothstep(1.9, 0.0, d2) * 0.45;
+    float signal = clamp(max(trace1, trace2) + spot * 0.12 * trace1, 0.0, 1.0);
 
-  float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
+    // Faint center CRT graticule line & ticks
+    float dAxis = abs(gp.y - 0.5) * u_resolution.y / float(u_cell.y);
+    float isAxis = dAxis < 0.5 ? 1.0 : 0.0;
+    float isTick = (cell.x % 8 == 0 && dAxis < 1.2) ? 1.0 : 0.0;
+
+    if (signal <= 0.01 && isAxis < 0.5 && isTick < 0.5) return baseBg;
+
+    float val = signal > 0.01 ? signal : (isTick > 0.5 ? 0.24 : 0.14);
+    float steps = float(max(1, u_glyphCount - 1));
+    int idx = clamp(int(floor(val * steps + 0.5)), 1, max(1, u_glyphCount - 1));
+    float cov = texelFetch(
+      u_atlas,
+      ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
+      0
+    ).a;
+
+    vec3 ink = signal > 0.01
+      ? applySat(mix(vec3(0.18, 0.44, 0.80), vec3(0.80, 0.96, 1.0), trace1))
+      : applySat(vec3(0.24, 0.34, 0.48));
+    ink = clamp(ink * (1.0 + spot * 0.36 + audioBoost * 0.22), 0.0, 1.0);
+    float alpha = signal > 0.01 ? (0.38 + 0.62 * signal) : 0.24;
+    vec3 col = mix(baseBg, ink, clamp(cov * alpha * u_idleAlpha, 0.0, 1.0));
+    if (underline > 0.01 && signal > 0.05) {
+      col = mix(col, min(ink * 1.25 + vec3(0.12), vec3(1.0)), clamp(underline * 0.6 * u_idleAlpha, 0.0, 1.0));
+    }
+    return col;
+  }
+
+  // Mode 4: CRT Standby Static \u2014 moody low-contrast ASCII snow + gentle interference bar.
+  float tick = floor(u_idleTime * 18.0);
+  float snow = hash12(vec2(cell) + tick * 1.37);
+  float bar = smoothstep(0.92, 1.0, sin(uv.y * 5.0 - u_idleTime * 0.85));
+  float grainVal = clamp(snow * 0.62 + bar * 0.26 + spot * 0.16, 0.0, 1.0);
+  if (grainVal < 0.34) return baseBg;
+
   float steps = float(max(1, u_glyphCount - 1));
-  int idx = clamp(int(floor(amp * steps + 0.5 + (bayer - 0.5) * 0.5)), 0, max(0, u_glyphCount - 1));
+  int idx = clamp(1 + int(floor((grainVal - 0.34) / 0.66 * steps)), 1, max(1, u_glyphCount - 1));
   float cov = texelFetch(
     u_atlas,
     ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
     0
   ).a;
-
-  vec3 waveInk = applySat(mix(vec3(0.16, 0.36, 0.74), vec3(0.76, 0.90, 1.0), amp));
-  waveInk = clamp(waveInk * (1.0 + spot * 0.38 + audioBoost * 0.22), 0.0, 1.0);
-  return mix(baseBg, waveInk, clamp(cov * (0.24 + 0.42 * amp) * u_idleAlpha, 0.0, 1.0));
+  vec3 snowInk = applySat(mix(vec3(0.22, 0.27, 0.36), vec3(0.56, 0.66, 0.82), bar + spot * 0.45));
+  float snowAlpha = (0.14 + 0.20 * grainVal + bar * 0.12 + spot * 0.18) * u_idleAlpha;
+  return mix(baseBg, snowInk, clamp(cov * snowAlpha, 0.0, 1.0));
 }
 
 vec4 evalCover(
@@ -1466,7 +1666,17 @@ vec4 evalCover(
     ink = mix(ink, applySat(vec3(0.75, 0.94, 1.0)), flashTint * 0.55);
   }
 
-  return vec4(ink, coverage * alphaScale);
+  float finalCov = coverage;
+  float streak = mouseStreakAt(cellCenterPx);
+  float underlineMask = mouseUnderlineMask(inCell);
+  if (streak > 0.01 && underlineMask > 0.0 && l > 0.03) {
+    float uAlpha = underlineMask * streak * smoothstep(0.03, 0.25, l) * 0.72;
+    vec3 uCol = mix(ink, vec3(0.84, 0.94, 1.0), 0.35);
+    ink = mix(uCol, ink, coverage);
+    finalCov = max(coverage, uAlpha);
+  }
+
+  return vec4(ink, finalCov * alphaScale);
 }
 
 vec4 evalBeamSample(
@@ -1792,8 +2002,9 @@ void main() {
   var IDLE_MODE_ID = {
     off: 0,
     prompt: 1,
-    matrix: 2,
-    waves: 3
+    torus: 2,
+    scope: 3,
+    static: 4
   };
   var ASCII_UNIFORMS = [
     "u_image",
@@ -1830,6 +2041,7 @@ void main() {
     "u_idleMode",
     "u_idleTime",
     "u_idleAlpha",
+    "u_idleCenterX",
     "u_washA",
     "u_washB",
     "u_washC",
@@ -1859,7 +2071,9 @@ void main() {
     "u_audioEnergy",
     "u_audioBeat",
     "u_audioStrength",
-    "u_mouse"
+    "u_mouse",
+    "u_tvOverlay",
+    "u_ledState"
   ];
   function compile(gl, type, source) {
     const shader = gl.createShader(type);
@@ -2049,6 +2263,7 @@ void main() {
       paused: false,
       title: "",
       artist: "",
+      albumTitle: "",
       progressPct: "t --.--%",
       clockText: "--:-- / --:--",
       progressRatio: 0
@@ -2231,6 +2446,7 @@ void main() {
           promptCursorOn: cursorOn,
           clock24: formatClock24(/* @__PURE__ */ new Date()),
           rightReservePx: rightReserve,
+          showAlbumTitle: settings.showAlbumTitle,
           miniEq: [
             audioFrame.bass,
             audioFrame.mid,
@@ -2249,7 +2465,7 @@ void main() {
         bloomDirty = true;
       }
     }
-    function renderScenePass(a, w, h, rect, prevRect, transProgress, idleAlpha) {
+    function renderScenePass(a, w, h, rightReserve, rect, prevRect, transProgress, idleAlpha) {
       const u = res.ascii.uniforms;
       gl.bindFramebuffer(gl.FRAMEBUFFER, res.fboScene.fbo);
       gl.viewport(0, 0, w, h);
@@ -2306,6 +2522,8 @@ void main() {
       gl.uniform1i(u.u_idleMode, IDLE_MODE_ID[settings.idleMode]);
       gl.uniform1f(u.u_idleTime, idleTimeSec);
       gl.uniform1f(u.u_idleAlpha, idleAlpha);
+      const idleCenterX = Math.max(0.25, (w - rightReserve) * 0.5 / Math.max(1, w));
+      gl.uniform1f(u.u_idleCenterX, idleCenterX);
       gl.uniform3f(u.u_washA, ...currentWash[0]);
       gl.uniform3f(u.u_washB, ...currentWash[1]);
       gl.uniform3f(u.u_washC, ...currentWash[2]);
@@ -2380,6 +2598,8 @@ void main() {
         (mouseFrame.x * 2 - 1) * spotScale,
         ((1 - mouseFrame.y) * 2 - 1) * spotScale
       );
+      gl.uniform1f(u.u_tvOverlay, settings.retroTvOverlay ? 1 : 0);
+      gl.uniform1i(u.u_ledState, image ? paused ? 1 : 2 : 0);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
     }
     function advanceDampers(dtSec) {
@@ -2435,7 +2655,7 @@ void main() {
         lastTimeSec = (lastTimeSec + dtSec) % 3600;
       }
       if (!image || transActive && (transKind === 1 || transKind === 2)) {
-        if (settings.idleMode === "matrix" || settings.idleMode === "waves") {
+        if (settings.idleMode === "torus" || settings.idleMode === "scope" || settings.idleMode === "static") {
           const speedBoost = 1 + (liveAudio ? audioFrame.energy * 1.15 * settings.audioReactivity : 0);
           idleTimeSec = (idleTimeSec + dtSec * speedBoost) % 3600;
           sceneDirty = true;
@@ -2474,7 +2694,7 @@ void main() {
       const { width: w, height: h, ratio, rightReserve, rect, prevRect } = layout(a);
       syncHudTexture(now, w, h, ratio, rightReserve, rect, idleAlpha);
       if (sceneDirty) {
-        renderScenePass(a, w, h, rect, prevRect, transProgress, idleAlpha);
+        renderScenePass(a, w, h, rightReserve, rect, prevRect, transProgress, idleAlpha);
       }
       if (bloomDirty && settings.bloom > 0) renderBloomPass();
       renderCompositePass(w, h, lastTimeSec);
@@ -2678,7 +2898,7 @@ void main() {
         scheduleDraw();
       },
       updateSettings(patch) {
-        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight;
+        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight || patch.showAlbumTitle !== void 0 && patch.showAlbumTitle !== settings.showAlbumTitle || patch.retroTvOverlay !== void 0 && patch.retroTvOverlay !== settings.retroTvOverlay;
         const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
         Object.assign(settings, patch);
         if (settings.transitionStyle === "none") {
@@ -2725,6 +2945,7 @@ void main() {
           paused: false,
           title: "",
           artist: "",
+          albumTitle: "",
           progressPct: "t --.--%",
           clockText: "--:-- / --:--",
           progressRatio: 0
@@ -2766,7 +2987,7 @@ void main() {
     "beam",
     "signal"
   ];
-  var IDLE_MODES = ["off", "prompt", "matrix", "waves"];
+  var IDLE_MODES = ["off", "prompt", "torus", "scope", "static"];
   var CAPTION_STYLES = ["off", "text", "swatches", "bar", "eqbar"];
   var PCT_SLIDERS = [
     ["ambientWash", 150],
@@ -2790,7 +3011,9 @@ void main() {
       fisheye: requireEl("#ctl-fisheye-val"),
       vhs: requireEl("#ctl-vhs-val"),
       audioReactivity: requireEl("#ctl-audioReactivity-val"),
-      mouseSpotlight: requireEl("#ctl-mouseSpotlight-val")
+      mouseSpotlight: requireEl("#ctl-mouseSpotlight-val"),
+      showAlbumTitle: requireEl("#ctl-showAlbumTitle-val"),
+      retroTvOverlay: requireEl("#ctl-retroTvOverlay-val")
     };
     function syncReadouts() {
       readouts.captionStyle.textContent = current.captionStyle;
@@ -2805,6 +3028,8 @@ void main() {
       readouts.vhs.textContent = current.vhs.toFixed(2);
       readouts.audioReactivity.textContent = current.audioReactivity.toFixed(2);
       readouts.mouseSpotlight.textContent = String(current.mouseSpotlight);
+      readouts.showAlbumTitle.textContent = String(current.showAlbumTitle);
+      readouts.retroTvOverlay.textContent = String(current.retroTvOverlay);
     }
     stage.dataset.debug = "false";
     syncReadouts();
@@ -2840,6 +3065,14 @@ void main() {
         const spotlight = props.mouseSpotlight?.value;
         if (typeof spotlight === "boolean") {
           patch.mouseSpotlight = spotlight;
+        }
+        const albumToggle = props.showAlbumTitle?.value;
+        if (typeof albumToggle === "boolean") {
+          patch.showAlbumTitle = albumToggle;
+        }
+        const tvOverlay = props.retroTvOverlay?.value;
+        if (typeof tvOverlay === "boolean") {
+          patch.retroTvOverlay = tvOverlay;
         }
         const debug = props.showDebug?.value;
         if (typeof debug === "boolean") {
@@ -2999,6 +3232,7 @@ void main() {
         paused: enabled && state2.playback.state === "paused",
         title: state2.properties.title,
         artist: state2.properties.artist || state2.properties.albumArtist,
+        albumTitle: state2.properties.albumTitle,
         progressPct,
         clockText,
         progressRatio

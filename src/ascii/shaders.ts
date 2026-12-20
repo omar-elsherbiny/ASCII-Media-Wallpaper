@@ -48,9 +48,10 @@ uniform float u_transProgress;  // 0..1
 uniform int u_transKind;        // 0=switch, 1=enter, 2=exit
 uniform float u_transSeed;
 
-uniform int u_idleMode;         // 0=off, 1=prompt, 2=matrix, 3=waves
+uniform int u_idleMode;         // 0=off, 1=prompt, 2=torus, 3=scope, 4=static
 uniform float u_idleTime;
 uniform float u_idleAlpha;
+uniform float u_idleCenterX;    // unobstructed horizontal center (0..1)
 
 uniform vec3 u_washA;           // 3 ColorThief ambient phosphor hues
 uniform vec3 u_washB;
@@ -112,6 +113,20 @@ float mouseSpotAt(vec2 px) {
   return exp(-dot(d, d) / (r * r * 0.42)) * clamp(u_mouseActive, 0.0, 1.5);
 }
 
+// Experimental horizontal phosphor streak & blooming scanline underline under cursor.
+float mouseStreakAt(vec2 px) {
+  if (u_mouseActive <= 0.001) return 0.0;
+  float r = mouseRadiusPx();
+  vec2 d = (px - u_mousePx) * vec2(0.42, 1.55);
+  return exp(-dot(d, d) / (r * r * 0.48)) * clamp(u_mouseActive, 0.0, 1.5);
+}
+
+float mouseUnderlineMask(ivec2 inCell) {
+  if (inCell.y == 0) return 1.0;
+  if (inCell.y == 1) return 0.42;
+  return 0.0;
+}
+
 vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
   float breathe = 1.0 + (u_audioMid * 0.36 + u_audioBass * 0.22) * u_audioStrength;
   float effStrength = u_washStrength * breathe;
@@ -139,11 +154,23 @@ vec3 computeGlobalWash(vec2 uv, vec2 fragPx) {
   }
 
   float spot = mouseSpotAt(fragPx);
-  if (spot > 0.001) {
+  float streak = mouseStreakAt(fragPx);
+  if (spot > 0.001 || streak > 0.001) {
     vec3 halo = mix(vec3(0.05, 0.08, 0.13), u_washA * 0.14, clamp(u_washStrength, 0.0, 1.0));
-    bgOut = clamp(bgOut + applySat(halo) * spot * 0.55, 0.0, 1.0);
+    bgOut = clamp(bgOut + applySat(halo) * (spot * 0.48 + streak * 0.32), 0.0, 1.0);
   }
   return bgOut;
+}
+
+mat2 rot2(float a) {
+  float c = cos(a);
+  float s = sin(a);
+  return mat2(c, -s, s, c);
+}
+
+float torusSdf(vec3 p, float R, float rTube) {
+  vec2 q = vec2(length(p.xz) - R, p.y);
+  return length(q) - rTube;
 }
 
 vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
@@ -153,88 +180,146 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
   ivec2 inCell = px - cell * u_cell;
   vec2 cellCenterPx = (vec2(cell) + 0.5) * vec2(u_cell);
   float spot = mouseSpotAt(cellCenterPx);
+  float streak = mouseStreakAt(cellCenterPx);
+  float underline = mouseUnderlineMask(inCell) * streak;
   float audioBoost = u_audioBass * u_audioStrength;
+  float aspect = u_resolution.x / max(1.0, u_resolution.y);
+  vec2 gp = cellCenterPx / u_resolution;
 
+  // Mode 2: 3D ASCII Torus (iconic raymarched SDF donut using active ramp atlas).
   if (u_idleMode == 2) {
-    // Matrix Rain: two falling phosphor green glyph streams per column using active atlas.
-    float totalRows = max(1.0, u_resolution.y / float(u_cell.y));
-    float colIdx = float(cell.x);
-    float row = totalRows - 1.0 - float(cell.y);
-    float span = totalRows + 28.0;
+    vec2 p2 = (gp - vec2(u_idleCenterX, 0.5)) * vec2(aspect, 1.0) * 2.15;
+    vec3 ro = vec3(0.0, 0.0, 2.35);
+    vec3 rd = normalize(vec3(p2, -1.65));
 
-    float bestIntensity = 0.0;
-    float bestHead = 0.0;
-    float bestHash = 0.0;
+    float R = 0.54 + audioBoost * 0.05;
+    float rTube = 0.23 + audioBoost * 0.03;
+    float spinX = u_idleTime * 0.62 + 0.55;
+    float spinY = u_idleTime * 0.39;
+    mat2 rx = rot2(spinX);
+    mat2 ry = rot2(spinY);
 
-    for (int s = 0; s < 2; s++) {
-      float fs = float(s);
-      float colSeed = hash12(vec2(colIdx, 7.31 + fs * 19.7));
-      float speed = (4.2 + colSeed * 6.8) * (s == 0 ? 1.0 : 0.72);
-      float offset = hash12(vec2(colIdx + fs * 31.0, 2.17)) * span;
-      float head = mod(u_idleTime * speed + offset, span) - 4.0;
-      float len = 10.0 + hash12(vec2(colIdx, 3.1 + fs * 11.3)) * 16.0;
-      float dist = head - row;
-
-      if (dist >= 0.0 && dist < len) {
-        float tail = pow(1.0 - dist / len, 1.85);
-        float isHead = step(dist, 1.15);
-        float streamWeight = s == 0 ? 0.68 : 0.36;
-        float strength = tail * streamWeight + isHead * (0.34 + audioBoost * 0.25);
-        if (strength > bestIntensity) {
-          bestIntensity = strength;
-          bestHead = isHead;
-          float phase = floor(u_idleTime * (1.6 + colSeed * 2.2) + hash12(vec2(colIdx, row)) * 11.0);
-          bestHash = hash12(vec2(colIdx + phase * 0.37, row + fs * 5.0));
-        }
+    float t = 0.0;
+    bool hit = false;
+    vec3 hp = vec3(0.0);
+    for (int i = 0; i < 28; i++) {
+      vec3 pos = ro + rd * t;
+      pos.yz = rx * pos.yz;
+      pos.xz = ry * pos.xz;
+      float d = torusSdf(pos, R, rTube);
+      if (d < 0.006) {
+        hit = true;
+        hp = pos;
+        break;
       }
+      t += d;
+      if (t > 4.2) break;
     }
 
-    if (bestIntensity <= 0.001) return baseBg;
+    if (!hit) return baseBg;
 
-    int gIdx = clamp(
-      1 + int(floor(bestHash * float(max(1, u_glyphCount - 1)))),
-      0,
-      max(0, u_glyphCount - 1)
-    );
+    vec2 xz = length(hp.xz) > 0.001 ? normalize(hp.xz) : vec2(1.0, 0.0);
+    vec3 nLocal = normalize(hp - vec3(xz.x * R, 0.0, xz.y * R));
+    // Inverse rotate normal back to camera space for clean key/rim lighting.
+    mat2 iry = rot2(-spinY);
+    mat2 irx = rot2(-spinX);
+    vec3 n = nLocal;
+    n.xz = iry * n.xz;
+    n.yz = irx * n.yz;
+
+    vec3 lightDir = normalize(vec3(0.55, 0.72, 0.85));
+    float diff = max(0.0, dot(n, lightDir));
+    float spec = pow(max(0.0, dot(reflect(-lightDir, n), -rd)), 10.0);
+    float rim = pow(max(0.0, 1.0 - max(0.0, dot(n, -rd))), 2.2);
+    float lit = clamp(0.14 + diff * 0.72 + spec * 0.38 + rim * 0.28 + audioBoost * 0.14 + spot * 0.18, 0.0, 1.0);
+
+    float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
+    float steps = float(max(1, u_glyphCount - 1));
+    int idx = clamp(int(floor(lit * steps + 0.5 + (bayer - 0.5) * 0.55)), 1, max(1, u_glyphCount - 1));
     float cov = texelFetch(
       u_atlas,
-      ivec2(gIdx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
+      ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
       0
     ).a;
 
-    vec3 tailGreen = vec3(0.09, 0.84, 0.36);
-    vec3 headWhiteGreen = vec3(0.82, 1.0, 0.88);
-    vec3 ink = applySat(mix(tailGreen, headWhiteGreen, min(1.0, bestHead + spot * 0.55)));
-    ink = clamp(ink * (1.0 + spot * 0.38 + audioBoost * 0.22), 0.0, 1.0);
-    return mix(baseBg, ink, clamp(cov * (bestIntensity + spot * 0.2) * u_idleAlpha, 0.0, 1.0));
+    vec3 ink = applySat(mix(vec3(0.20, 0.44, 0.82), vec3(0.84, 0.95, 1.0), lit));
+    ink = clamp(ink * (1.0 + spot * 0.35 + audioBoost * 0.2), 0.0, 1.0);
+    vec3 col = mix(baseBg, ink, clamp(cov * (0.45 + 0.55 * lit) * u_idleAlpha, 0.0, 1.0));
+    if (underline > 0.01) {
+      col = mix(col, min(ink * 1.25 + vec3(0.12), vec3(1.0)), clamp(underline * 0.58 * u_idleAlpha, 0.0, 1.0));
+    }
+    return col;
   }
 
-  // u_idleMode == 3: ASCII Waves — slow drifting cool phosphor white-blue contour waves.
-  vec2 gp = (vec2(cell) * vec2(u_cell)) / u_resolution;
-  float aspect = u_resolution.x / max(1.0, u_resolution.y);
-  vec2 ap = (gp - 0.5) * vec2(aspect, 1.0);
+  // Mode 3: ASCII Oscilloscope — horizontal dual-trace phosphor carrier wave + graticule.
+  if (u_idleMode == 3) {
+    float xCentered = (gp.x - u_idleCenterX) * 2.0;
+    float env = exp(-xCentered * xCentered * 1.15);
+    float baseAmp = 0.075 + audioBoost * 0.16;
+    float midRipple = u_audioMid * u_audioStrength * 0.08;
+    float hiRipple = u_audioTreble * u_audioStrength * 0.045;
 
-  float w1 = sin(ap.x * 5.0 + u_idleTime * 0.42 + cos(ap.y * 3.2 - u_idleTime * 0.25));
-  float w2 = cos(ap.y * 6.0 - u_idleTime * 0.34 + sin(ap.x * 3.9 + u_idleTime * 0.20));
-  float w3 = sin((ap.x + ap.y) * 3.6 + u_idleTime * 0.29);
-  float field = clamp((w1 + w2 * 0.85 + w3 * 0.65) * 0.22 + 0.42 + audioBoost * 0.14, 0.0, 1.0);
-  float rad = 1.0 - smoothstep(0.22, 1.08, length(ap)) * 0.48;
-  float amp = clamp(smoothstep(0.16, 0.88, field) * rad + spot * 0.14, 0.0, 1.0);
+    float yWave1 = 0.5 + env * (
+      sin(gp.x * 16.0 - u_idleTime * 2.3) * baseAmp +
+      sin(gp.x * 34.0 + u_idleTime * 3.7) * midRipple +
+      sin(gp.x * 62.0 - u_idleTime * 5.2) * hiRipple
+    );
+    float yWave2 = 0.5 + env * (
+      sin(gp.x * 14.0 - u_idleTime * 1.7 + 1.4) * (baseAmp * 0.62) +
+      cos(gp.x * 28.0 - u_idleTime * 2.9) * (midRipple * 0.6)
+    );
 
-  if (amp <= 0.01) return baseBg;
+    float d1 = abs(gp.y - yWave1) * u_resolution.y / float(u_cell.y);
+    float d2 = abs(gp.y - yWave2) * u_resolution.y / float(u_cell.y);
+    float trace1 = smoothstep(2.4, 0.0, d1);
+    float trace2 = smoothstep(1.9, 0.0, d2) * 0.45;
+    float signal = clamp(max(trace1, trace2) + spot * 0.12 * trace1, 0.0, 1.0);
 
-  float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
+    // Faint center CRT graticule line & ticks
+    float dAxis = abs(gp.y - 0.5) * u_resolution.y / float(u_cell.y);
+    float isAxis = dAxis < 0.5 ? 1.0 : 0.0;
+    float isTick = (cell.x % 8 == 0 && dAxis < 1.2) ? 1.0 : 0.0;
+
+    if (signal <= 0.01 && isAxis < 0.5 && isTick < 0.5) return baseBg;
+
+    float val = signal > 0.01 ? signal : (isTick > 0.5 ? 0.24 : 0.14);
+    float steps = float(max(1, u_glyphCount - 1));
+    int idx = clamp(int(floor(val * steps + 0.5)), 1, max(1, u_glyphCount - 1));
+    float cov = texelFetch(
+      u_atlas,
+      ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
+      0
+    ).a;
+
+    vec3 ink = signal > 0.01
+      ? applySat(mix(vec3(0.18, 0.44, 0.80), vec3(0.80, 0.96, 1.0), trace1))
+      : applySat(vec3(0.24, 0.34, 0.48));
+    ink = clamp(ink * (1.0 + spot * 0.36 + audioBoost * 0.22), 0.0, 1.0);
+    float alpha = signal > 0.01 ? (0.38 + 0.62 * signal) : 0.24;
+    vec3 col = mix(baseBg, ink, clamp(cov * alpha * u_idleAlpha, 0.0, 1.0));
+    if (underline > 0.01 && signal > 0.05) {
+      col = mix(col, min(ink * 1.25 + vec3(0.12), vec3(1.0)), clamp(underline * 0.6 * u_idleAlpha, 0.0, 1.0));
+    }
+    return col;
+  }
+
+  // Mode 4: CRT Standby Static — moody low-contrast ASCII snow + gentle interference bar.
+  float tick = floor(u_idleTime * 18.0);
+  float snow = hash12(vec2(cell) + tick * 1.37);
+  float bar = smoothstep(0.92, 1.0, sin(uv.y * 5.0 - u_idleTime * 0.85));
+  float grainVal = clamp(snow * 0.62 + bar * 0.26 + spot * 0.16, 0.0, 1.0);
+  if (grainVal < 0.34) return baseBg;
+
   float steps = float(max(1, u_glyphCount - 1));
-  int idx = clamp(int(floor(amp * steps + 0.5 + (bayer - 0.5) * 0.5)), 0, max(0, u_glyphCount - 1));
+  int idx = clamp(1 + int(floor((grainVal - 0.34) / 0.66 * steps)), 1, max(1, u_glyphCount - 1));
   float cov = texelFetch(
     u_atlas,
     ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
     0
   ).a;
-
-  vec3 waveInk = applySat(mix(vec3(0.16, 0.36, 0.74), vec3(0.76, 0.90, 1.0), amp));
-  waveInk = clamp(waveInk * (1.0 + spot * 0.38 + audioBoost * 0.22), 0.0, 1.0);
-  return mix(baseBg, waveInk, clamp(cov * (0.24 + 0.42 * amp) * u_idleAlpha, 0.0, 1.0));
+  vec3 snowInk = applySat(mix(vec3(0.22, 0.27, 0.36), vec3(0.56, 0.66, 0.82), bar + spot * 0.45));
+  float snowAlpha = (0.14 + 0.20 * grainVal + bar * 0.12 + spot * 0.18) * u_idleAlpha;
+  return mix(baseBg, snowInk, clamp(cov * snowAlpha, 0.0, 1.0));
 }
 
 vec4 evalCover(
@@ -333,7 +418,17 @@ vec4 evalCover(
     ink = mix(ink, applySat(vec3(0.75, 0.94, 1.0)), flashTint * 0.55);
   }
 
-  return vec4(ink, coverage * alphaScale);
+  float finalCov = coverage;
+  float streak = mouseStreakAt(cellCenterPx);
+  float underlineMask = mouseUnderlineMask(inCell);
+  if (streak > 0.01 && underlineMask > 0.0 && l > 0.03) {
+    float uAlpha = underlineMask * streak * smoothstep(0.03, 0.25, l) * 0.72;
+    vec3 uCol = mix(ink, vec3(0.84, 0.94, 1.0), 0.35);
+    ink = mix(uCol, ink, coverage);
+    finalCov = max(coverage, uAlpha);
+  }
+
+  return vec4(ink, finalCov * alphaScale);
 }
 
 vec4 evalBeamSample(

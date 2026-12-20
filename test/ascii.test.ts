@@ -5,6 +5,7 @@ import {
   computeHudDimAlpha,
   computeGrid,
   easeInOutCubic,
+  formatCaptionSuffix,
   formatClock24,
   formatTextProgressBar,
   hexToRgb01,
@@ -148,6 +149,14 @@ function check(condition: boolean, message: string): void {
 
   const sSolo = sliceTypewriter('Untitled', '', 1);
   check(sSolo.titleShown === 'Untitled' && sSolo.artistShown === '' && !sSolo.showCursor, 'typewriter handles empty artist');
+
+  check(formatCaptionSuffix('Lovers Rock', 'TV Girl', 'French Exit', false) === ' · TV Girl', 'hides album when toggle off');
+  check(formatCaptionSuffix('Lovers Rock', 'TV Girl', 'French Exit', true) === ' · TV Girl [French Exit]', 'formats bracketed album when toggle on');
+  check(formatCaptionSuffix('French Exit', 'TV Girl', 'French Exit', true) === ' · TV Girl', 'hides duplicate album matching title');
+  check(formatCaptionSuffix('Lovers Rock', 'TV Girl', '', true) === ' · TV Girl', 'hides empty album');
+  check(formatCaptionSuffix('Lovers Rock', '', 'French Exit', true) === ' [French Exit]', 'handles missing artist with album');
+  const sAlb = sliceTypewriter('Lovers Rock', 'TV Girl', 1, ' · TV Girl [French Exit]');
+  check(sAlb.artistShown === ' · TV Girl [French Exit]', 'typewriter respects suffix override');
 
   const d = new Date(2026, 0, 1, 1, 5, 9);
   check(formatClock24(d) === '01:05:09', 'formatClock24 zero-pads HH:MM:SS');

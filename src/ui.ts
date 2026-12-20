@@ -189,6 +189,7 @@ export function createUI(): UI {
       paused: enabled && state.playback.state === 'paused',
       title: state.properties.title,
       artist: state.properties.artist || state.properties.albumArtist,
+      albumTitle: state.properties.albumTitle,
       progressPct,
       clockText,
       progressRatio,

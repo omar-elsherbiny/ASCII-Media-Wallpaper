@@ -7,7 +7,7 @@ export type CaptionStyle = 'off' | 'text' | 'swatches' | 'bar' | 'eqbar';
 
 export type TransitionStyle = 'none' | 'scanline' | 'beam' | 'signal';
 
-export type IdleMode = 'off' | 'prompt' | 'matrix' | 'waves';
+export type IdleMode = 'off' | 'prompt' | 'torus' | 'scope' | 'static';
 
 export interface AsciiSettings {
   /** Cell height in CSS pixels. Width follows the font advance. */
@@ -34,6 +34,10 @@ export interface AsciiSettings {
   audioReactivity: number;
   /** Soft Phosphor Spotlight halo under moving desktop cursor. */
   mouseSpotlight: boolean;
+  /** Append bracketed [Album] tag in caption when non-empty and distinct from title. */
+  showAlbumTitle: boolean;
+  /** Experimental shader-drawn Retro TV bezel overlay, aperture grille, and corner power LED. */
+  retroTvOverlay: boolean;
 }
 
 export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
@@ -49,6 +53,8 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   vhs: 0.35,
   audioReactivity: 0.75,
   mouseSpotlight: true,
+  showAlbumTitle: false,
+  retroTvOverlay: false,
 };
 
 export const TUNING = {

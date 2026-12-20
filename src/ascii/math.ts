@@ -257,14 +257,34 @@ export interface TypewriterSlice {
   showCursor: boolean;
 }
 
-/** Reveal `title` then ` · artist` character-by-character over `progress` (0..1). */
+/** Format muted caption suffix (` · Artist`, optional ` [Album]` when distinct from title). */
+export function formatCaptionSuffix(
+  title: string,
+  artist: string,
+  albumTitle: string,
+  showAlbum: boolean
+): string {
+  const parts: string[] = [];
+  const a = artist.trim();
+  if (a) parts.push(` · ${a}`);
+  if (showAlbum) {
+    const alb = albumTitle.trim();
+    if (alb && alb.toLowerCase() !== title.trim().toLowerCase()) {
+      parts.push(` [${alb}]`);
+    }
+  }
+  return parts.join('');
+}
+
+/** Reveal `title` then secondary suffix (` · artist` / ` [album]`) over `progress` (0..1). */
 export function sliceTypewriter(
   title: string,
   artist: string,
-  progress: number
+  progress: number,
+  suffixOverride?: string
 ): TypewriterSlice {
   const safeTitle = title || '—';
-  const safeArtist = artist ? ` · ${artist}` : '';
+  const safeArtist = suffixOverride ?? (artist ? ` · ${artist}` : '');
   const p = Number.isFinite(progress) ? Math.min(1, Math.max(0, progress)) : 1;
   if (p >= 1) {
     return { titleShown: safeTitle, artistShown: safeArtist, showCursor: false };

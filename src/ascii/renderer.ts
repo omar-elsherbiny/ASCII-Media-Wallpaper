@@ -79,8 +79,9 @@ const TRANS_MODE_ID: Record<TransitionStyle, number> = {
 const IDLE_MODE_ID: Record<IdleMode, number> = {
   off: 0,
   prompt: 1,
-  matrix: 2,
-  waves: 3,
+  torus: 2,
+  scope: 3,
+  static: 4,
 };
 
 const ASCII_UNIFORMS = [
@@ -92,7 +93,7 @@ const ASCII_UNIFORMS = [
   'u_cell', 'u_glyphCount', 'u_contrast', 'u_blackFloor', 'u_sharpen',
   'u_chromaWeight', 'u_saturation',
   'u_transMode', 'u_transProgress', 'u_transKind', 'u_transSeed',
-  'u_idleMode', 'u_idleTime', 'u_idleAlpha',
+  'u_idleMode', 'u_idleTime', 'u_idleAlpha', 'u_idleCenterX',
   'u_washA', 'u_washB', 'u_washC', 'u_washStrength', 'u_bg',
   'u_audioBass', 'u_audioMid', 'u_audioTreble', 'u_audioBeat', 'u_audioStrength', 'u_audioTime',
   'u_mousePx', 'u_mouseActive',
@@ -103,7 +104,7 @@ const BLOOM_UNIFORMS = ['u_tex', 'u_hud', 'u_outSize', 'u_dir', 'u_extract'] as 
 const COMP_UNIFORMS = [
   'u_ascii', 'u_hud', 'u_bloom', 'u_resolution', 'u_time', 'u_bloomStrength',
   'u_fisheye', 'u_vhs', 'u_bg', 'u_audioBass', 'u_audioEnergy',
-  'u_audioBeat', 'u_audioStrength', 'u_mouse',
+  'u_audioBeat', 'u_audioStrength', 'u_mouse', 'u_tvOverlay', 'u_ledState',
 ] as const;
 
 interface ProgramBundle<K extends string> {
@@ -357,6 +358,7 @@ export function createAsciiRenderer(
     paused: false,
     title: '',
     artist: '',
+    albumTitle: '',
     progressPct: 't --.--%',
     clockText: '--:-- / --:--',
     progressRatio: 0,
@@ -581,6 +583,7 @@ export function createAsciiRenderer(
         promptCursorOn: cursorOn,
         clock24: formatClock24(new Date()),
         rightReservePx: rightReserve,
+        showAlbumTitle: settings.showAlbumTitle,
         miniEq: [
           audioFrame.bass,
           audioFrame.mid,
@@ -604,6 +607,7 @@ export function createAsciiRenderer(
     a: GlyphAtlas,
     w: number,
     h: number,
+    rightReserve: number,
     rect: CoverRect | null,
     prevRect: CoverRect | null,
     transProgress: number,
@@ -672,6 +676,8 @@ export function createAsciiRenderer(
     gl.uniform1i(u.u_idleMode, IDLE_MODE_ID[settings.idleMode]);
     gl.uniform1f(u.u_idleTime, idleTimeSec);
     gl.uniform1f(u.u_idleAlpha, idleAlpha);
+    const idleCenterX = Math.max(0.25, ((w - rightReserve) * 0.5) / Math.max(1, w));
+    gl.uniform1f(u.u_idleCenterX, idleCenterX);
 
     gl.uniform3f(u.u_washA, ...currentWash[0]);
     gl.uniform3f(u.u_washB, ...currentWash[1]);
@@ -760,6 +766,8 @@ export function createAsciiRenderer(
       (mouseFrame.x * 2 - 1) * spotScale,
       ((1 - mouseFrame.y) * 2 - 1) * spotScale
     );
+    gl.uniform1f(u.u_tvOverlay, settings.retroTvOverlay ? 1.0 : 0.0);
+    gl.uniform1i(u.u_ledState, image ? (paused ? 1 : 2) : 0);
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
@@ -834,7 +842,7 @@ export function createAsciiRenderer(
       lastTimeSec = (lastTimeSec + dtSec) % 3600;
     }
     if (!image || (transActive && (transKind === 1 || transKind === 2))) {
-      if (settings.idleMode === 'matrix' || settings.idleMode === 'waves') {
+      if (settings.idleMode === 'torus' || settings.idleMode === 'scope' || settings.idleMode === 'static') {
         const speedBoost = 1 + (liveAudio ? audioFrame.energy * 1.15 * settings.audioReactivity : 0);
         idleTimeSec = (idleTimeSec + dtSec * speedBoost) % 3600;
         sceneDirty = true;
@@ -879,7 +887,7 @@ export function createAsciiRenderer(
 
     syncHudTexture(now, w, h, ratio, rightReserve, rect, idleAlpha);
     if (sceneDirty) {
-      renderScenePass(a, w, h, rect, prevRect, transProgress, idleAlpha);
+      renderScenePass(a, w, h, rightReserve, rect, prevRect, transProgress, idleAlpha);
     }
     if (bloomDirty && settings.bloom > 0) renderBloomPass();
     renderCompositePass(w, h, lastTimeSec);
@@ -1124,7 +1132,9 @@ export function createAsciiRenderer(
         (patch.captionStyle !== undefined && patch.captionStyle !== settings.captionStyle) ||
         (patch.ambientWash !== undefined && patch.ambientWash !== settings.ambientWash) ||
         (patch.audioReactivity !== undefined && patch.audioReactivity !== settings.audioReactivity) ||
-        (patch.mouseSpotlight !== undefined && patch.mouseSpotlight !== settings.mouseSpotlight);
+        (patch.mouseSpotlight !== undefined && patch.mouseSpotlight !== settings.mouseSpotlight) ||
+        (patch.showAlbumTitle !== undefined && patch.showAlbumTitle !== settings.showAlbumTitle) ||
+        (patch.retroTvOverlay !== undefined && patch.retroTvOverlay !== settings.retroTvOverlay);
       const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
 
       Object.assign(settings, patch);
@@ -1177,6 +1187,7 @@ export function createAsciiRenderer(
         paused: false,
         title: '',
         artist: '',
+        albumTitle: '',
         progressPct: 't --.--%',
         clockText: '--:-- / --:--',
         progressRatio: 0,
