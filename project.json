@@ -82,21 +82,21 @@
 				"type": "bool",
 				"value": false
 			},
-			"showCaptionSwatches": {
+			"showCaptionEq": {
 				"condition": "captionStyle.value != 'off'",
 				"index": 8,
 				"order": 108,
-				"text": "Show Color Swatches",
-				"type": "bool",
-				"value": true
-			},
-			"showCaptionEq": {
-				"condition": "captionStyle.value != 'off'",
-				"index": 9,
-				"order": 109,
 				"text": "Show Mini Equalizer",
 				"type": "bool",
 				"value": false
+			},
+			"showCaptionSwatches": {
+				"condition": "captionStyle.value != 'off'",
+				"index": 9,
+				"order": 109,
+				"text": "Show Color Swatches",
+				"type": "bool",
+				"value": true
 			},
 			"sectionIdle": {
 				"index": 10,
