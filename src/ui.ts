@@ -22,23 +22,23 @@ export function createUI(): UI {
   bindAsciiControls(ascii);
   window.addEventListener('resize', () => ascii.resize());
 
-  const cover = new Image();
   const colorThief = typeof ColorThief === 'function' ? new ColorThief() : null;
   let activeState: MediaState | null = null;
   let rafId: number | null = null;
   let lastRenderedSrc = '';
+  let coverLoadId = 0;
   let lastHudSyncMs = 0;
 
-  function extractFromLoadedCover(state: MediaState): void {
-    if (!cover.complete || cover.naturalWidth === 0) return;
+  function extractFromLoadedCover(state: MediaState, img: HTMLImageElement): void {
+    if (!img.complete || img.naturalWidth === 0) return;
 
-    state.local.naturalWidth = cover.naturalWidth;
-    state.local.naturalHeight = cover.naturalHeight;
+    state.local.naturalWidth = img.naturalWidth;
+    state.local.naturalHeight = img.naturalHeight;
 
     if (colorThief) {
       try {
-        const dominant = colorThief.getColor(cover);
-        const palette = colorThief.getPalette(cover, 8);
+        const dominant = colorThief.getColor(img);
+        const palette = colorThief.getPalette(img, 8);
         state.local.colorThiefDominant = dominant ? rgbToHex(dominant) : null;
         state.local.colorThiefPalette = Array.isArray(palette)
           ? palette.map(rgbToHex)
@@ -58,15 +58,8 @@ export function createUI(): UI {
         state.thumbnail.tertiaryColor,
       ].filter(Boolean)
     );
-    ascii.setImage(cover);
+    ascii.setImage(img);
   }
-
-  cover.addEventListener('load', () => {
-    // Ignore late decode if the track was already cleared while decoding.
-    if (activeState && activeState.thumbnail.src) {
-      extractFromLoadedCover(activeState);
-    }
-  });
 
   function pushTimeline(state: MediaState, now: number): void {
     const { duration } = state.timeline;
@@ -142,13 +135,16 @@ export function createUI(): UI {
     const hasCover = Boolean(state.thumbnail.src);
     if (state.thumbnail.src !== lastRenderedSrc) {
       lastRenderedSrc = state.thumbnail.src;
+      const loadId = ++coverLoadId;
       if (hasCover) {
-        cover.src = state.thumbnail.src;
-        if (cover.complete && cover.naturalWidth > 0) {
-          extractFromLoadedCover(state);
-        }
+        // Fresh Image per thumbnail guarantees onload runs exactly once even on cached backwards skips.
+        const img = new Image();
+        img.addEventListener('load', () => {
+          if (loadId !== coverLoadId || !activeState || !activeState.thumbnail.src) return;
+          extractFromLoadedCover(activeState, img);
+        });
+        img.src = state.thumbnail.src;
       } else {
-        cover.src = '';
         ascii.clear();
       }
     }

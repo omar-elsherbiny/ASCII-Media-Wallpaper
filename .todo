@@ -1,7 +1,4 @@
 - equalizer contrasting color
-- keep idle option
-- audio reactivity much bigger slider
-- progress bar default
 
 - spotlight cursor effect
 - backwards transition issue
@@ -9,3 +6,5 @@
 - keep clock ingrained in the background ascii
 
 - derivative of freq bins, or remove dc component?
+
+- pixel art raserizer

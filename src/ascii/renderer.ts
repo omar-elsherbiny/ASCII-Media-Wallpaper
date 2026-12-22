@@ -185,6 +185,33 @@ function sizeTarget(gl: WebGL2RenderingContext, target: RenderTarget, w: number,
   gl.bindFramebuffer(gl.FRAMEBUFFER, null);
 }
 
+function initBlankTexture(gl: WebGL2RenderingContext, tex: WebGLTexture): void {
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.texImage2D(
+    gl.TEXTURE_2D,
+    0,
+    gl.RGBA,
+    1,
+    1,
+    0,
+    gl.RGBA,
+    gl.UNSIGNED_BYTE,
+    new Uint8Array([0, 0, 0, 0])
+  );
+}
+
+/** Clear texture units before switching FBOs to prevent ANGLE D3D11 SRV/RTV feedback hazards. */
+function unbindTextureUnits(gl: WebGL2RenderingContext): void {
+  for (let unit = 0; unit < 4; unit++) {
+    gl.activeTexture(gl.TEXTURE0 + unit);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+  }
+}
+
 function createGlResources(gl: WebGL2RenderingContext): GlResources {
   const vert = compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
   const ascii = linkProgram(gl, vert, FRAGMENT_SHADER, ASCII_UNIFORMS);
@@ -201,11 +228,11 @@ function createGlResources(gl: WebGL2RenderingContext): GlResources {
     throw new Error('Could not create GL objects');
   }
 
-  gl.bindTexture(gl.TEXTURE_2D, hudTex);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  initBlankTexture(gl, imageTex);
+  initBlankTexture(gl, prevImageTex);
+  initBlankTexture(gl, atlasTex);
+  initBlankTexture(gl, hudTex);
+  gl.bindTexture(gl.TEXTURE_2D, null);
 
   return {
     vao,
@@ -314,6 +341,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
 
   let atlas: GlyphAtlas | null = null;
   let atlasStale = true;
+  let imageStale = false;
   let grid: Grid | null = null;
   let playing = false;
   let paused = false;
@@ -439,29 +467,32 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
       gl.activeTexture(gl.TEXTURE1);
       gl.bindTexture(gl.TEXTURE_2D, res.atlasTex);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 0);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
       atlasStale = false;
     }
     return atlas;
   }
 
-  function uploadImage(): void {
-    if (!image) return;
+  function uploadPendingImage(): void {
+    if (!imageStale || !image) return;
     imageW = image.naturalWidth;
     imageH = image.naturalHeight;
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, res.imageTex);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-    gl.generateMipmap(gl.TEXTURE_2D);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    imageStale = false;
   }
 
   function layout(a: GlyphAtlas): {
@@ -604,6 +635,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     idleAlpha: number
   ): void {
     const u = res.ascii.uniforms;
+    unbindTextureUnits(gl);
     gl.bindFramebuffer(gl.FRAMEBUFFER, res.fboScene.fbo);
     gl.viewport(0, 0, w, h);
     gl.useProgram(res.ascii.program);
@@ -699,6 +731,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     extract: boolean
   ): void {
     const u = res.bloom.uniforms;
+    unbindTextureUnits(gl);
     gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
     gl.viewport(0, 0, dst.width, dst.height);
     gl.activeTexture(gl.TEXTURE0);
@@ -758,6 +791,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     );
 
     gl.drawArrays(gl.TRIANGLES, 0, 3);
+    unbindTextureUnits(gl);
   }
 
   function advanceDampers(dtSec: number): void {
@@ -867,6 +901,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
 
     gl.bindVertexArray(res.vao);
     const a = ensureAtlas();
+    uploadPendingImage();
     const { width: w, height: h, ratio, rect, prevRect } = layout(a);
 
     syncHudTexture(now, w, h, ratio, rect, idleAlpha);
@@ -959,11 +994,13 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     if (shouldAnimate()) {
       syncLoop();
     }
-    if (drawQueued) return;
+    if (rafId !== null || drawQueued) return;
     drawQueued = true;
     requestAnimationFrame(() => {
       drawQueued = false;
-      drawFrame();
+      if (rafId === null) {
+        drawFrame();
+      }
     });
   }
 
@@ -983,10 +1020,10 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     hasPrev = false;
     transActive = false;
     atlasStale = true;
+    imageStale = Boolean(image);
     hudTexDirty = true;
     sceneDirty = true;
     bloomDirty = true;
-    uploadImage();
     scheduleDraw();
   });
 
@@ -1001,7 +1038,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     setImage(img) {
       if (img.naturalWidth === 0 || img.naturalHeight === 0) return;
       const hadCover = Boolean(image);
-      if (hadCover) {
+      if (hadCover && !imageStale) {
         snapshotActiveToPrev();
       }
       const kind: 0 | 1 | 2 = hadCover || hasPrev ? 0 : 1;
@@ -1012,8 +1049,10 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
       }
 
       image = img;
+      imageW = img.naturalWidth;
+      imageH = img.naturalHeight;
       exposure = measureExposure(img);
-      uploadImage();
+      imageStale = true;
       updateWashTarget();
 
       const now = performance.now();
@@ -1145,7 +1184,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
       const hadActiveImage = Boolean(image);
       const now = performance.now();
 
-      if (hadActiveImage && settings.transitionStyle !== 'none') {
+      if (hadActiveImage && !imageStale && settings.transitionStyle !== 'none') {
         snapshotActiveToPrev();
         currentCoverAlpha = targetCoverAlpha;
         coverAlphaTransitioning = false;
@@ -1162,6 +1201,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
       }
 
       image = null;
+      imageStale = false;
       grid = null;
       paletteSwatches = [];
       hudAccent = [...DEFAULT_ACCENT];

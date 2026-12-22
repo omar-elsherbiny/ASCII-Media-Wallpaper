@@ -151,7 +151,7 @@ void main() {
 
   float vigCurve = fishUv.x * fishUv.y * (1.0 - fishUv.x) * (1.0 - fishUv.y) * 16.0;
   float vigAmount = 0.16 + 0.24 * u_fisheye + 0.08 * u_vhs;
-  float vig = mix(1.0, pow(clamp(vigCurve, 0.0, 1.0), 0.35), vigAmount);
+  float vig = mix(1.0, pow(max(1e-5, clamp(vigCurve, 0.0, 1.0)), 0.35), vigAmount);
   col *= vig;
 
   col = mix(u_bg, max(col, vec3(0.0)), inside);

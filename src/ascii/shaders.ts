@@ -342,8 +342,8 @@ vec4 evalCover(
   float l = clamp((brightness(c) - expLow) / max(0.05, expHigh - expLow), 0.0, 1.0);
   l = clamp((l - u_blackFloor) / (1.0 - u_blackFloor), 0.0, 1.0);
   if (l > 0.0) {
-    float a = pow(l, u_contrast);
-    float b = pow(1.0 - l, u_contrast);
+    float a = pow(max(1e-5, l), u_contrast);
+    float b = pow(max(1e-5, 1.0 - l), u_contrast);
     l = a / (a + b);
     // Bass Density Breathe: gently thickens lit glyphs on kicks without lifting black margins.
     l = clamp(l + u_audioBass * 0.14 * u_audioStrength, 0.0, 1.0);
@@ -562,7 +562,7 @@ void main() {
       float s = clamp((u_transProgress - startTime) / max(0.05, lockTime - startTime), 0.0, 1.0);
       float stutterStep = inRelapse
         ? 99.0 + floor(cellRand2 * 13.0)
-        : floor((1.0 - pow(1.0 - s, 2.2)) * 18.0);
+        : floor((1.0 - pow(max(1e-5, 1.0 - s), 2.2)) * 18.0);
 
       // Exit fades cells out as they drop off toward lockTime.
       if (u_hasImage == 0 && s > 0.65 && hash12(gCell + stutterStep * 0.41 + u_transSeed) < (s - 0.65) / 0.35) {

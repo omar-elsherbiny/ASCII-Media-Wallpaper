@@ -1190,7 +1190,7 @@ void main() {
 
   float vigCurve = fishUv.x * fishUv.y * (1.0 - fishUv.x) * (1.0 - fishUv.y) * 16.0;
   float vigAmount = 0.16 + 0.24 * u_fisheye + 0.08 * u_vhs;
-  float vig = mix(1.0, pow(clamp(vigCurve, 0.0, 1.0), 0.35), vigAmount);
+  float vig = mix(1.0, pow(max(1e-5, clamp(vigCurve, 0.0, 1.0)), 0.35), vigAmount);
   col *= vig;
 
   col = mix(u_bg, max(col, vec3(0.0)), inside);
@@ -1540,8 +1540,8 @@ vec4 evalCover(
   float l = clamp((brightness(c) - expLow) / max(0.05, expHigh - expLow), 0.0, 1.0);
   l = clamp((l - u_blackFloor) / (1.0 - u_blackFloor), 0.0, 1.0);
   if (l > 0.0) {
-    float a = pow(l, u_contrast);
-    float b = pow(1.0 - l, u_contrast);
+    float a = pow(max(1e-5, l), u_contrast);
+    float b = pow(max(1e-5, 1.0 - l), u_contrast);
     l = a / (a + b);
     // Bass Density Breathe: gently thickens lit glyphs on kicks without lifting black margins.
     l = clamp(l + u_audioBass * 0.14 * u_audioStrength, 0.0, 1.0);
@@ -1760,7 +1760,7 @@ void main() {
       float s = clamp((u_transProgress - startTime) / max(0.05, lockTime - startTime), 0.0, 1.0);
       float stutterStep = inRelapse
         ? 99.0 + floor(cellRand2 * 13.0)
-        : floor((1.0 - pow(1.0 - s, 2.2)) * 18.0);
+        : floor((1.0 - pow(max(1e-5, 1.0 - s), 2.2)) * 18.0);
 
       // Exit fades cells out as they drop off toward lockTime.
       if (u_hasImage == 0 && s > 0.65 && hash12(gCell + stutterStep * 0.41 + u_transSeed) < (s - 0.65) / 0.35) {
@@ -2042,6 +2042,30 @@ void main() {
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
   }
+  function initBlankTexture(gl, tex) {
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texImage2D(
+      gl.TEXTURE_2D,
+      0,
+      gl.RGBA,
+      1,
+      1,
+      0,
+      gl.RGBA,
+      gl.UNSIGNED_BYTE,
+      new Uint8Array([0, 0, 0, 0])
+    );
+  }
+  function unbindTextureUnits(gl) {
+    for (let unit = 0; unit < 4; unit++) {
+      gl.activeTexture(gl.TEXTURE0 + unit);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    }
+  }
   function createGlResources(gl) {
     const vert = compile(gl, gl.VERTEX_SHADER, VERTEX_SHADER);
     const ascii = linkProgram(gl, vert, FRAGMENT_SHADER, ASCII_UNIFORMS);
@@ -2056,11 +2080,11 @@ void main() {
     if (!vao || !imageTex || !prevImageTex || !atlasTex || !hudTex) {
       throw new Error("Could not create GL objects");
     }
-    gl.bindTexture(gl.TEXTURE_2D, hudTex);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    initBlankTexture(gl, imageTex);
+    initBlankTexture(gl, prevImageTex);
+    initBlankTexture(gl, atlasTex);
+    initBlankTexture(gl, hudTex);
+    gl.bindTexture(gl.TEXTURE_2D, null);
     return {
       vao,
       imageTex,
@@ -2151,6 +2175,7 @@ void main() {
     let lastTrackKey = "";
     let atlas = null;
     let atlasStale = true;
+    let imageStale = false;
     let grid = null;
     let playing = false;
     let paused = false;
@@ -2259,28 +2284,31 @@ void main() {
         gl.activeTexture(gl.TEXTURE1);
         gl.bindTexture(gl.TEXTURE_2D, res.atlasTex);
         gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_BASE_LEVEL, 0);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAX_LEVEL, 0);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
         gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, atlas.canvas);
         atlasStale = false;
       }
       return atlas;
     }
-    function uploadImage() {
-      if (!image) return;
+    function uploadPendingImage() {
+      if (!imageStale || !image) return;
       imageW = image.naturalWidth;
       imageH = image.naturalHeight;
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, res.imageTex);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-      gl.generateMipmap(gl.TEXTURE_2D);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
+      gl.generateMipmap(gl.TEXTURE_2D);
+      imageStale = false;
     }
     function layout(a) {
       const ratio = dpr();
@@ -2386,6 +2414,7 @@ void main() {
     }
     function renderScenePass(a, w, h, rect, prevRect, transProgress, idleAlpha) {
       const u = res.ascii.uniforms;
+      unbindTextureUnits(gl);
       gl.bindFramebuffer(gl.FRAMEBUFFER, res.fboScene.fbo);
       gl.viewport(0, 0, w, h);
       gl.useProgram(res.ascii.program);
@@ -2464,6 +2493,7 @@ void main() {
     }
     function runBloomStep(srcTex, dst, dx, dy, extract) {
       const u = res.bloom.uniforms;
+      unbindTextureUnits(gl);
       gl.bindFramebuffer(gl.FRAMEBUFFER, dst.fbo);
       gl.viewport(0, 0, dst.width, dst.height);
       gl.activeTexture(gl.TEXTURE0);
@@ -2518,6 +2548,7 @@ void main() {
         ((1 - mouseFrame.y) * 2 - 1) * spotScale
       );
       gl.drawArrays(gl.TRIANGLES, 0, 3);
+      unbindTextureUnits(gl);
     }
     function advanceDampers(dtSec) {
       if (!washTransitioning && !coverAlphaTransitioning) return;
@@ -2605,6 +2636,7 @@ void main() {
       advanceDampers(dtSec);
       gl.bindVertexArray(res.vao);
       const a = ensureAtlas();
+      uploadPendingImage();
       const { width: w, height: h, ratio, rect, prevRect } = layout(a);
       syncHudTexture(now, w, h, ratio, rect, idleAlpha);
       if (sceneDirty) {
@@ -2677,11 +2709,13 @@ void main() {
       if (shouldAnimate()) {
         syncLoop();
       }
-      if (drawQueued) return;
+      if (rafId !== null || drawQueued) return;
       drawQueued = true;
       requestAnimationFrame(() => {
         drawQueued = false;
-        drawFrame();
+        if (rafId === null) {
+          drawFrame();
+        }
       });
     }
     canvas.addEventListener("webglcontextlost", (event) => {
@@ -2699,10 +2733,10 @@ void main() {
       hasPrev = false;
       transActive = false;
       atlasStale = true;
+      imageStale = Boolean(image);
       hudTexDirty = true;
       sceneDirty = true;
       bloomDirty = true;
-      uploadImage();
       scheduleDraw();
     });
     bindMouseListeners(mouseTracker, () => {
@@ -2715,7 +2749,7 @@ void main() {
       setImage(img) {
         if (img.naturalWidth === 0 || img.naturalHeight === 0) return;
         const hadCover = Boolean(image);
-        if (hadCover) {
+        if (hadCover && !imageStale) {
           snapshotActiveToPrev();
         }
         const kind = hadCover || hasPrev ? 0 : 1;
@@ -2724,8 +2758,10 @@ void main() {
           coverAlphaTransitioning = false;
         }
         image = img;
+        imageW = img.naturalWidth;
+        imageH = img.naturalHeight;
         exposure = measureExposure(img);
-        uploadImage();
+        imageStale = true;
         updateWashTarget();
         const now = performance.now();
         startTransition(kind, now);
@@ -2833,7 +2869,7 @@ void main() {
       clear() {
         const hadActiveImage = Boolean(image);
         const now = performance.now();
-        if (hadActiveImage && settings.transitionStyle !== "none") {
+        if (hadActiveImage && !imageStale && settings.transitionStyle !== "none") {
           snapshotActiveToPrev();
           currentCoverAlpha = targetCoverAlpha;
           coverAlphaTransitioning = false;
@@ -2848,6 +2884,7 @@ void main() {
           coverAlphaTransitioning = false;
         }
         image = null;
+        imageStale = false;
         grid = null;
         paletteSwatches = [];
         hudAccent = [...DEFAULT_ACCENT];
@@ -2970,20 +3007,20 @@ void main() {
     const ascii = createAsciiRenderer(requireEl("#crt-mount"));
     bindAsciiControls(ascii);
     window.addEventListener("resize", () => ascii.resize());
-    const cover = new Image();
     const colorThief = typeof ColorThief === "function" ? new ColorThief() : null;
     let activeState = null;
     let rafId = null;
     let lastRenderedSrc = "";
+    let coverLoadId = 0;
     let lastHudSyncMs = 0;
-    function extractFromLoadedCover(state2) {
-      if (!cover.complete || cover.naturalWidth === 0) return;
-      state2.local.naturalWidth = cover.naturalWidth;
-      state2.local.naturalHeight = cover.naturalHeight;
+    function extractFromLoadedCover(state2, img) {
+      if (!img.complete || img.naturalWidth === 0) return;
+      state2.local.naturalWidth = img.naturalWidth;
+      state2.local.naturalHeight = img.naturalHeight;
       if (colorThief) {
         try {
-          const dominant = colorThief.getColor(cover);
-          const palette = colorThief.getPalette(cover, 8);
+          const dominant = colorThief.getColor(img);
+          const palette = colorThief.getPalette(img, 8);
           state2.local.colorThiefDominant = dominant ? rgbToHex(dominant) : null;
           state2.local.colorThiefPalette = Array.isArray(palette) ? palette.map(rgbToHex) : [];
         } catch {
@@ -3000,13 +3037,8 @@ void main() {
           state2.thumbnail.tertiaryColor
         ].filter(Boolean)
       );
-      ascii.setImage(cover);
+      ascii.setImage(img);
     }
-    cover.addEventListener("load", () => {
-      if (activeState && activeState.thumbnail.src) {
-        extractFromLoadedCover(activeState);
-      }
-    });
     function pushTimeline(state2, now) {
       const { duration } = state2.timeline;
       let progressPct = "t --.--%";
@@ -3067,13 +3099,15 @@ void main() {
       const hasCover = Boolean(state2.thumbnail.src);
       if (state2.thumbnail.src !== lastRenderedSrc) {
         lastRenderedSrc = state2.thumbnail.src;
+        const loadId = ++coverLoadId;
         if (hasCover) {
-          cover.src = state2.thumbnail.src;
-          if (cover.complete && cover.naturalWidth > 0) {
-            extractFromLoadedCover(state2);
-          }
+          const img = new Image();
+          img.addEventListener("load", () => {
+            if (loadId !== coverLoadId || !activeState || !activeState.thumbnail.src) return;
+            extractFromLoadedCover(activeState, img);
+          });
+          img.src = state2.thumbnail.src;
         } else {
-          cover.src = "";
           ascii.clear();
         }
       }
