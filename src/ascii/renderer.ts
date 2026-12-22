@@ -21,7 +21,8 @@ import {
   CoverRect,
   easeInOutCubic,
   Exposure,
-  formatClock24,
+  formatClock,
+  getClockDigits,
   Grid,
   hexToRgb01,
   pickAmbientColors,
@@ -85,6 +86,7 @@ const ASCII_UNIFORMS = [
   'u_chromaWeight', 'u_saturation',
   'u_transMode', 'u_transProgress', 'u_transKind', 'u_transSeed',
   'u_idleMode', 'u_idleTime', 'u_idleAlpha', 'u_idleCenterX', 'u_idleColor',
+  'u_clockDigits', 'u_clockMeta',
   'u_washA', 'u_washB', 'u_washC', 'u_washStrength', 'u_bg',
   'u_audioBass', 'u_audioMid', 'u_audioTreble', 'u_audioBeat', 'u_audioStrength', 'u_audioTime',
   'u_mousePx', 'u_mouseActive',
@@ -604,7 +606,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
         idleAlpha,
         idleColor: settings.idleColor,
         promptCursorOn: cursorOn,
-        clock24: formatClock24(new Date()),
+        clockText: formatClock(new Date(), settings.clockFormat),
         showAlbumTitle: settings.showAlbumTitle,
         miniEq: [
           audioFrame.bass,
@@ -700,6 +702,9 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     gl.uniform1f(u.u_idleAlpha, idleAlpha);
     gl.uniform1f(u.u_idleCenterX, 0.5);
     gl.uniform3f(u.u_idleColor, ...settings.idleColor);
+    const clk = getClockDigits(new Date(), settings.clockFormat);
+    gl.uniform4i(u.u_clockDigits, clk.d0, clk.d1, clk.d2, clk.d3);
+    gl.uniform2i(u.u_clockMeta, clk.meridiem, clk.colonOn ? 1 : 0);
 
     gl.uniform3f(u.u_washA, ...currentWash[0]);
     gl.uniform3f(u.u_washB, ...currentWash[1]);
@@ -1152,6 +1157,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
         (patch.rampStyle !== undefined && patch.rampStyle !== settings.rampStyle) ||
         (patch.idleMode !== undefined && patch.idleMode !== settings.idleMode) ||
         (patch.alwaysShowIdle !== undefined && patch.alwaysShowIdle !== settings.alwaysShowIdle) ||
+        (patch.clockFormat !== undefined && patch.clockFormat !== settings.clockFormat) ||
         (patch.captionStyle !== undefined && patch.captionStyle !== settings.captionStyle) ||
         (patch.showCaptionSwatches !== undefined && patch.showCaptionSwatches !== settings.showCaptionSwatches) ||
         (patch.showCaptionEq !== undefined && patch.showCaptionEq !== settings.showCaptionEq) ||

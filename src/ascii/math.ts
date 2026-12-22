@@ -302,6 +302,41 @@ export function formatClock24(date: Date): string {
   return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+export function formatClock(date: Date, format: '12h' | '24h'): string {
+  if (format === '24h') return formatClock24(date);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const h24 = date.getHours();
+  const h12 = h24 % 12 || 12;
+  const suffix = h24 >= 12 ? 'PM' : 'AM';
+  return `${pad(h12)}:${pad(date.getMinutes())}:${pad(date.getSeconds())} ${suffix}`;
+}
+
+export interface ClockDigits {
+  d0: number;
+  d1: number;
+  d2: number;
+  d3: number;
+  /** -1 = hide AM/PM (24h mode), 0 = AM, 1 = PM */
+  meridiem: -1 | 0 | 1;
+  colonOn: boolean;
+}
+
+/** Extract zero-padded HHMM clock digits in 12h or 24h format for CRT static mode. */
+export function getClockDigits(date: Date, format: '12h' | '24h'): ClockDigits {
+  const h24 = date.getHours();
+  const is24 = format === '24h';
+  const hours = is24 ? h24 : h24 % 12 || 12;
+  const mins = date.getMinutes();
+  return {
+    d0: Math.floor(hours / 10),
+    d1: hours % 10,
+    d2: Math.floor(mins / 10),
+    d3: mins % 10,
+    meridiem: is24 ? -1 : h24 >= 12 ? 1 : 0,
+    colonOn: date.getSeconds() % 2 === 0,
+  };
+}
+
 /** Keep HUD opacity lockstepped with WebGL cover glow across pause/unpause fades. */
 export function computeHudDimAlpha(coverAlpha: number): number {
   const t = Number.isFinite(coverAlpha)

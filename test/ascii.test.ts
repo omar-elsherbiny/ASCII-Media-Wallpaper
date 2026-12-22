@@ -6,8 +6,10 @@ import {
   computeGrid,
   easeInOutCubic,
   formatCaptionSuffix,
+  formatClock,
   formatClock24,
   formatTextProgressBar,
+  getClockDigits,
   hexToRgb01,
   parseWeColor,
   pickAmbientColors,
@@ -167,6 +169,15 @@ function check(condition: boolean, message: string): void {
 
   const d = new Date(2026, 0, 1, 1, 5, 9);
   check(formatClock24(d) === '01:05:09', 'formatClock24 zero-pads HH:MM:SS');
+  check(formatClock(new Date(2026, 0, 1, 18, 24, 5), '12h') === '06:24:05 PM', 'formatClock 12h formats PM');
+  check(formatClock(new Date(2026, 0, 1, 18, 24, 5), '24h') === '18:24:05', 'formatClock 24h formats 24h');
+
+  const midNight = getClockDigits(new Date(2026, 0, 1, 0, 5, 0), '12h');
+  check(midNight.d0 === 1 && midNight.d1 === 2 && midNight.d2 === 0 && midNight.d3 === 5 && midNight.meridiem === 0 && midNight.colonOn, 'midnight maps to 12:05 AM');
+  const noon = getClockDigits(new Date(2026, 0, 1, 12, 0, 1), '12h');
+  check(noon.d0 === 1 && noon.d1 === 2 && noon.d2 === 0 && noon.d3 === 0 && noon.meridiem === 1 && !noon.colonOn, 'noon maps to 12:00 PM');
+  const evening24 = getClockDigits(new Date(2026, 0, 1, 18, 24, 2), '24h');
+  check(evening24.d0 === 1 && evening24.d1 === 8 && evening24.d2 === 2 && evening24.d3 === 4 && evening24.meridiem === -1 && evening24.colonOn, '18:24 in 24h mode hides meridiem');
 
   // computeHudDimAlpha & TRANSITION_DURATIONS_MS
   check(Math.abs(computeHudDimAlpha(1.0) - 1.0) < 1e-9, 'playing coverAlpha maps to 1.0 HUD');

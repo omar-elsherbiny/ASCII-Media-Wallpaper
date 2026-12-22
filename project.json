@@ -24,20 +24,20 @@
 			},
 			"audioReactivity": {
 				"editable": true,
-				"index": 19,
+				"index": 20,
 				"max": 200,
 				"min": 0,
-				"order": 119,
+				"order": 120,
 				"text": "Audio Reactivity (%)",
 				"type": "slider",
 				"value": 100
 			},
 			"bloom": {
 				"editable": true,
-				"index": 16,
+				"index": 17,
 				"max": 150,
 				"min": 0,
-				"order": 116,
+				"order": 117,
 				"text": "Bloom (%)",
 				"type": "slider",
 				"value": 55
@@ -73,12 +73,30 @@
 				"type": "slider",
 				"value": 10
 			},
+			"clockFormat": {
+				"condition": "idleMode.value != 'off'",
+				"index": 15,
+				"options": [
+					{
+						"label": "12-Hour",
+						"value": "12h"
+					},
+					{
+						"label": "24-Hour",
+						"value": "24h"
+					}
+				],
+				"order": 115,
+				"text": "Clock Format",
+				"type": "combo",
+				"value": "12h"
+			},
 			"fisheye": {
 				"editable": true,
-				"index": 17,
+				"index": 18,
 				"max": 100,
 				"min": 0,
-				"order": 117,
+				"order": 118,
 				"text": "Fisheye Curve (%)",
 				"type": "slider",
 				"value": 22
@@ -121,8 +139,8 @@
 				"value": "prompt"
 			},
 			"mouseSpotlight": {
-				"index": 20,
-				"order": 120,
+				"index": 21,
+				"order": 121,
 				"text": "Mouse Spotlight",
 				"type": "bool",
 				"value": true
@@ -171,8 +189,8 @@
 				"value": 125
 			},
 			"schemecolor": {
-				"index": 21,
-				"order": 121,
+				"index": 22,
+				"order": 122,
 				"text": "ui_browse_properties_scheme_color",
 				"type": "color",
 				"value": "0 0 0"
@@ -190,8 +208,8 @@
 				"type": "text"
 			},
 			"sectionCrt": {
-				"index": 15,
-				"order": 115,
+				"index": 16,
+				"order": 116,
 				"text": "<h4>CRT &amp; Reactivity</h4>",
 				"type": "text"
 			},
@@ -252,10 +270,10 @@
 			},
 			"vhs": {
 				"editable": true,
-				"index": 18,
+				"index": 19,
 				"max": 100,
 				"min": 0,
-				"order": 118,
+				"order": 119,
 				"text": "VHS Effect (%)",
 				"type": "slider",
 				"value": 35

@@ -2,6 +2,7 @@ import type {
   AsciiRampStyle,
   AsciiSettings,
   CaptionStyle,
+  ClockFormat,
   IdleMode,
   TransitionStyle,
 } from './ascii/config';
@@ -23,6 +24,7 @@ const TRANSITION_STYLES: readonly TransitionStyle[] = [
   'signal',
 ];
 const IDLE_MODES: readonly IdleMode[] = ['off', 'prompt', 'torus', 'scope', 'static'];
+const CLOCK_FORMATS: readonly ClockFormat[] = ['12h', '24h'];
 const CAPTION_STYLES: readonly CaptionStyle[] = ['off', 'percent', 'bar'];
 
 const PCT_SLIDERS = [
@@ -86,6 +88,11 @@ export function bindAsciiControls(renderer: AsciiRenderer): void {
       const idle = props.idleMode?.value;
       if (typeof idle === 'string' && (IDLE_MODES as readonly string[]).includes(idle)) {
         patch.idleMode = idle as IdleMode;
+      }
+
+      const clkFmt = props.clockFormat?.value;
+      if (typeof clkFmt === 'string' && (CLOCK_FORMATS as readonly string[]).includes(clkFmt)) {
+        patch.clockFormat = clkFmt as ClockFormat;
       }
 
       const caption = props.captionStyle?.value;

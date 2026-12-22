@@ -11,6 +11,8 @@ export type TransitionStyle = 'none' | 'scanline' | 'beam' | 'signal';
 
 export type IdleMode = 'off' | 'prompt' | 'torus' | 'scope' | 'static';
 
+export type ClockFormat = '12h' | '24h';
+
 export interface AsciiSettings {
   /** Cell height in CSS pixels. Width follows the font advance. */
   cellSize: number;
@@ -24,6 +26,8 @@ export interface AsciiSettings {
   idleMode: IdleMode;
   /** Keep the selected idle screen active even while media is playing. */
   alwaysShowIdle: boolean;
+  /** Clock format used across idle animations (12-hour or 24-hour). */
+  clockFormat: ClockFormat;
   /** In-universe track caption mode beneath the ASCII art. */
   captionStyle: CaptionStyle;
   /** Show ColorThief palette swatches in the track caption. */
@@ -55,6 +59,7 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   transitionStyle: 'scanline',
   idleMode: 'prompt',
   alwaysShowIdle: false,
+  clockFormat: '12h',
   captionStyle: 'bar',
   showCaptionSwatches: true,
   showCaptionEq: false,

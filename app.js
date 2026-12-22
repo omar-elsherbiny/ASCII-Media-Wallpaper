@@ -426,6 +426,7 @@
     transitionStyle: "scanline",
     idleMode: "prompt",
     alwaysShowIdle: false,
+    clockFormat: "12h",
     captionStyle: "bar",
     showCaptionSwatches: true,
     showCaptionEq: false,
@@ -653,6 +654,28 @@
     const pad = (n) => String(n).padStart(2, "0");
     return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
   }
+  function formatClock(date, format) {
+    if (format === "24h") return formatClock24(date);
+    const pad = (n) => String(n).padStart(2, "0");
+    const h24 = date.getHours();
+    const h12 = h24 % 12 || 12;
+    const suffix = h24 >= 12 ? "PM" : "AM";
+    return `${pad(h12)}:${pad(date.getMinutes())}:${pad(date.getSeconds())} ${suffix}`;
+  }
+  function getClockDigits(date, format) {
+    const h24 = date.getHours();
+    const is24 = format === "24h";
+    const hours = is24 ? h24 : h24 % 12 || 12;
+    const mins = date.getMinutes();
+    return {
+      d0: Math.floor(hours / 10),
+      d1: hours % 10,
+      d2: Math.floor(mins / 10),
+      d3: mins % 10,
+      meridiem: is24 ? -1 : h24 >= 12 ? 1 : 0,
+      colonOn: date.getSeconds() % 2 === 0
+    };
+  }
   function computeHudDimAlpha(coverAlpha) {
     const t = Number.isFinite(coverAlpha) ? Math.min(1, Math.max(0, (coverAlpha - 0.45) / (1 - 0.45))) : 1;
     return 0.52 + (1 - 0.52) * t;
@@ -765,7 +788,7 @@
       const userHost = "admin@localhost";
       const tilde = " ~";
       const clockSep = " \xB7 ";
-      const clockStr = opts.clock24;
+      const clockStr = opts.clockText;
       const promptGlyph = "\u276F ";
       const charW = ctx.measureText("M").width;
       const prefixW = Math.round(charW * 2.6);
@@ -820,44 +843,6 @@
         ctx.fillRect(Math.round(x2), Math.round(y2 - curH / 2), curW, curH);
       }
     }
-    function paintStaticBadge(width, height, dpr, opts) {
-      const alpha = Math.min(1, Math.max(0, opts.idleAlpha));
-      if (alpha <= 0.01) return;
-      const mainPx = Math.round(13 * dpr);
-      const subPx = Math.round(10 * dpr);
-      const label = "NO SIGNAL";
-      const subLabel = opts.clock24;
-      ctx.font = `${mainPx}px ${FONT_STACK}`;
-      const mainW = ctx.measureText(label).width;
-      const dotSize = Math.round(5 * dpr);
-      const dotGap = Math.round(10 * dpr);
-      const padX = Math.round(24 * dpr);
-      const padY = Math.round(14 * dpr);
-      const boxW = Math.round(mainW + dotSize + dotGap + padX * 2);
-      const boxH = Math.round(mainPx + subPx + Math.round(10 * dpr) + padY * 2);
-      const boxX = Math.round((width - boxW) / 2);
-      const boxY = Math.round((height - boxH) / 2);
-      const idleBase = applySaturation(opts.idleColor, opts.saturation);
-      ctx.fillStyle = `rgba(6, 8, 13, ${0.78 * alpha})`;
-      ctx.fillRect(boxX, boxY, boxW, boxH);
-      ctx.strokeStyle = toCssRgb(idleBase, 0.42 * alpha);
-      ctx.lineWidth = Math.max(1, Math.round(1 * dpr));
-      ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1);
-      const rowY = boxY + padY + Math.round(mainPx * 0.52);
-      const rowStartX = boxX + padX;
-      ctx.fillStyle = toCssRgb(idleBase, (opts.promptCursorOn ? 0.95 : 0.25) * alpha);
-      ctx.beginPath();
-      ctx.arc(rowStartX + dotSize / 2, rowY, dotSize / 2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.textBaseline = "middle";
-      ctx.textAlign = "left";
-      ctx.fillStyle = `rgba(232, 240, 252, ${0.92 * alpha})`;
-      ctx.fillText(label, rowStartX + dotSize + dotGap, rowY);
-      ctx.font = `${subPx}px ${FONT_STACK}`;
-      ctx.textAlign = "center";
-      ctx.fillStyle = `rgba(170, 186, 212, ${0.62 * alpha})`;
-      ctx.fillText(subLabel, boxX + boxW / 2, boxY + boxH - padY - Math.round(subPx * 0.42));
-    }
     function paint(width, height, dpr, rect, hud, opts) {
       if (canvas.width !== width || canvas.height !== height) {
         canvas.width = width;
@@ -869,7 +854,6 @@
       const showMiniEq = showTrackHud && opts.showCaptionEq;
       const showSwatches = showTrackHud && opts.showCaptionSwatches && hud.swatches.length > 0;
       const showPromptIdle = !hud.hasImage && opts.idleMode === "prompt" && opts.idleAlpha > 0.01;
-      const showStaticIdle = !hud.hasImage && opts.idleMode === "static" && opts.idleAlpha > 0.01;
       const eqKey = showMiniEq ? opts.miniEq.map((v) => Math.round(v * 20)).join(",") : "";
       const swatchKey = showSwatches ? hud.swatches.slice(0, 5).map((c) => c.map((v) => Math.round(v * 255)).join(",")).join(";") : "";
       const textBar = isBarMode ? formatTextProgressBar(hud.progressRatio, BAR_SLOTS) : null;
@@ -894,13 +878,13 @@
           swatchKey,
           eqKey
         ].join("|");
-      } else if (showPromptIdle || showStaticIdle) {
+      } else if (showPromptIdle) {
         nextKey = [
-          showPromptIdle ? "prompt" : "static",
+          "prompt",
           width,
           height,
           dpr,
-          opts.clock24,
+          opts.clockText,
           opts.promptCursorOn ? "1" : "0",
           opts.saturation.toFixed(2),
           opts.idleAlpha.toFixed(2),
@@ -914,10 +898,6 @@
       ctx.clearRect(0, 0, width, height);
       if (showPromptIdle) {
         paintIdlePrompt(width, height, dpr, opts);
-        return true;
-      }
-      if (showStaticIdle) {
-        paintStaticBadge(width, height, dpr, opts);
         return true;
       }
       if (!showTrackHud || !rect || !typed) return true;
@@ -1249,6 +1229,8 @@ uniform float u_idleTime;
 uniform float u_idleAlpha;
 uniform float u_idleCenterX;    // unobstructed horizontal center (0..1)
 uniform vec3 u_idleColor;       // user-picked phosphor tint for idle modes
+uniform ivec4 u_clockDigits;    // HHMM digits for ingrained static clock
+uniform ivec2 u_clockMeta;      // x = meridiem (-1=24h, 0=AM, 1=PM), y = colonOn (0/1)
 
 uniform vec3 u_washA;           // 3 ColorThief ambient phosphor hues
 uniform vec3 u_washB;
@@ -1360,6 +1342,164 @@ mat2 rot2(float a) {
 float torusSdf(vec3 p, float R, float rTube) {
   vec2 q = vec2(length(p.xz) - R, p.y);
   return length(q) - rTube;
+}
+
+float sdRoundBox(vec2 p, vec2 c, vec2 b, float r) {
+  vec2 q = abs(p - c) - b + r;
+  return length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - r;
+}
+
+float digitSixSdf(vec2 p, float w, float h, float t, float r, float midH, float rMid) {
+  float botLoop = abs(sdRoundBox(p, vec2(0.0, -midH + t * 0.5), vec2(w - t, midH - t * 0.5), max(0.0, rMid - t))) - t;
+  float outer = abs(sdRoundBox(p, vec2(0.0), vec2(w - t, h - t), max(0.0, r - t))) - t;
+  float cut = max(outer, -sdRoundBox(p, vec2(w * 0.55, midH * 0.45), vec2(w * 0.75, midH * 0.48), 0.0));
+  return min(botLoop, cut);
+}
+
+// Ultra-condensed tall rounded-pill digit SDF in isotropic units (w = half-width, h = half-height).
+// Produces bold narrow lockscreen-style tall digits (~1:4 aspect) with true circular corner arcs.
+float condensedDigitSdf(vec2 p, int d, float w, float h, float t) {
+  float r = min(w * 0.72, h * 0.28);
+  float midH = h * 0.50;
+  float rMid = min(w * 0.68, midH * 0.55);
+  float xL = -w + t;
+  float xR =  w - t;
+  float yT =  h - t;
+  float yB = -h + t;
+
+  if (d == 0) {
+    return abs(sdRoundBox(p, vec2(0.0), vec2(w - t, h - t), max(0.0, r - t))) - t;
+  }
+  if (d == 1) {
+    float stem = sdRoundBox(p, vec2(w * 0.12, 0.0), vec2(t, h), t * 0.55);
+    float serif = sdRoundBox(p, vec2(-w * 0.24, h - t * 1.1), vec2(w * 0.36, t * 0.9), t * 0.45);
+    return min(stem, serif);
+  }
+  if (d == 8) {
+    float topLoop = abs(sdRoundBox(p, vec2(0.0,  midH - t * 0.5), vec2(w - t, midH - t * 0.5), max(0.0, rMid - t))) - t;
+    float botLoop = abs(sdRoundBox(p, vec2(0.0, -midH + t * 0.5), vec2(w - t, midH - t * 0.5), max(0.0, rMid - t))) - t;
+    return min(topLoop, botLoop);
+  }
+  if (d == 6) {
+    return digitSixSdf(p, w, h, t, r, midH, rMid);
+  }
+  if (d == 9) {
+    return digitSixSdf(-p, w, h, t, r, midH, rMid);
+  }
+  if (d == 4) {
+    float rightStem = sdRoundBox(p, vec2(xR * 0.78, 0.0), vec2(t, h), t * 0.5);
+    float leftStem  = sdRoundBox(p, vec2(xL,  h * 0.38), vec2(t, h * 0.62), t * 0.5);
+    float bar       = sdRoundBox(p, vec2(0.0, -h * 0.16), vec2(w, t * 0.92), t * 0.45);
+    return min(min(rightStem, leftStem), bar);
+  }
+  if (d == 7) {
+    float topBar    = sdRoundBox(p, vec2(0.0, yT), vec2(w, t * 0.95), t * 0.45);
+    float rightStem = sdRoundBox(p, vec2(xR, 0.0), vec2(t, h), t * 0.5);
+    return min(topBar, rightStem);
+  }
+  if (d == 2) {
+    float topArch = abs(sdRoundBox(p, vec2(0.0,  midH - t * 0.5), vec2(w - t, midH - t * 0.5), max(0.0, rMid - t))) - t;
+    topArch = max(topArch, -sdRoundBox(p, vec2(-w * 0.65, midH * 0.32), vec2(w * 0.72, midH * 0.42), 0.0));
+    float leftStem = sdRoundBox(p, vec2(xL, -midH + t * 0.5), vec2(t, midH - t * 0.5), t * 0.45);
+    float botBar   = sdRoundBox(p, vec2(0.0, yB), vec2(w, t * 0.95), t * 0.45);
+    return min(min(topArch, leftStem), botBar);
+  }
+  if (d == 3) {
+    float topLoop = abs(sdRoundBox(p, vec2(0.0,  midH - t * 0.5), vec2(w - t, midH - t * 0.5), max(0.0, rMid - t))) - t;
+    float botLoop = abs(sdRoundBox(p, vec2(0.0, -midH + t * 0.5), vec2(w - t, midH - t * 0.5), max(0.0, rMid - t))) - t;
+    float loops = min(topLoop, botLoop);
+    float cut = min(
+      sdRoundBox(p, vec2(-w * 0.62,  midH * 0.42), vec2(w * 0.72, midH * 0.36), 0.0),
+      sdRoundBox(p, vec2(-w * 0.62, -midH * 0.42), vec2(w * 0.72, midH * 0.36), 0.0)
+    );
+    return max(loops, -cut);
+  }
+  // d == 5
+  float topBar   = sdRoundBox(p, vec2(0.0, yT), vec2(w, t * 0.95), t * 0.45);
+  float leftStem = sdRoundBox(p, vec2(xL,  midH - t * 0.4), vec2(t, midH - t * 0.4), t * 0.45);
+  float botLoop  = abs(sdRoundBox(p, vec2(0.0, -midH + t * 0.5), vec2(w - t, midH - t * 0.5), max(0.0, rMid - t))) - t;
+  botLoop = max(botLoop, -sdRoundBox(p, vec2(-w * 0.65, -midH * 0.38), vec2(w * 0.72, midH * 0.36), 0.0));
+  return min(min(topBar, leftStem), botLoop);
+}
+
+float letterApSdf(vec2 p, bool isP, float w, float h, float t) {
+  float midH = h * 0.52;
+  float rMid = min(w * 0.65, midH * 0.55);
+  float topLoop = abs(sdRoundBox(p, vec2(0.0, midH - t * 0.5), vec2(w - t, midH - t * 0.5), max(0.0, rMid - t))) - t;
+  float leftStem = sdRoundBox(p, vec2(-w + t, 0.0), vec2(t, h), t * 0.45);
+  if (isP) return min(topLoop, leftStem);
+  float rightStem = sdRoundBox(p, vec2(w - t, 0.0), vec2(t, h), t * 0.45);
+  return min(min(topLoop, leftStem), rightStem);
+}
+
+float letterMSdf(vec2 p, float w, float h, float t) {
+  float l = sdRoundBox(p, vec2(-w + t, 0.0), vec2(t, h), t * 0.45);
+  float r = sdRoundBox(p, vec2( w - t, 0.0), vec2(t, h), t * 0.45);
+  float m = sdRoundBox(p, vec2(0.0, h * 0.36), vec2(t * 0.85, h * 0.55), t * 0.4);
+  float top = sdRoundBox(p, vec2(0.0, h - t), vec2(w, t * 0.9), t * 0.45);
+  return min(min(l, r), min(m, top));
+}
+
+// Returns vec2(coreMask, haloMask) for a narrow, ultra-tall, bold-stroked clock ingrained in CRT static.
+vec2 evalStandbyClock(vec2 gp, float aspect) {
+  vec2 p = (gp - vec2(u_idleCenterX, 0.5)) * vec2(aspect, 1.0);
+  // Narrow ultra-tall proportions (~1:4.2 per digit, bold rounded pill stems like lockscreen posters)
+  float w = 0.068;
+  float h = 0.285;
+  float t = 0.0185;
+  float gap = 0.028;
+  float colHalf = 0.032;
+
+  float x0 = -(colHalf + gap + w * 3.0 + gap);
+  float x1 = -(colHalf + gap + w);
+  float x2 =  (colHalf + gap + w);
+  float x3 =  (colHalf + gap + w * 3.0 + gap);
+
+  float dCore = 1e5;
+  int dArr[4] = int[4](u_clockDigits.x, u_clockDigits.y, u_clockDigits.z, u_clockDigits.w);
+  float xs[4] = float[4](x0, x1, x2, x3);
+  for (int i = 0; i < 4; i++) {
+    vec2 lp = p - vec2(xs[i], 0.0);
+    if (abs(lp.x) < w + 0.045 && abs(lp.y) < h + 0.045) {
+      int digit = clamp(dArr[i], 0, 9);
+      dCore = min(dCore, condensedDigitSdf(lp, digit, w, h, t));
+    }
+  }
+
+  // Round circular colon dots between hours and minutes
+  float dotR = 0.0165;
+  float dColon = min(
+    length(p - vec2(0.0,  0.088)) - dotR,
+    length(p - vec2(0.0, -0.088)) - dotR
+  );
+  float colonCore = smoothstep(0.008, -0.003, dColon) * (u_clockMeta.y == 1 ? 1.0 : 0.42);
+  float colonHalo = smoothstep(0.042, -0.004, dColon) * (u_clockMeta.y == 1 ? 0.55 : 0.22);
+
+  // Compact tall AM / PM tucked cleanly beside the lower-right of the last minute digit
+  float apCore = 0.0;
+  float apHalo = 0.0;
+  if (u_clockMeta.x >= 0) {
+    float aw = 0.017;
+    float ah = 0.056;
+    float at = 0.0052;
+    float apBaseX = x3 + w + 0.042;
+    float apBaseY = -h + ah;
+    vec2 lpA = p - vec2(apBaseX, apBaseY);
+    vec2 lpM = p - vec2(apBaseX + aw * 2.55, apBaseY);
+    float dAp = 1e5;
+    if (abs(lpA.x) < aw + 0.025 && abs(lpA.y) < ah + 0.025) {
+      dAp = min(dAp, letterApSdf(lpA, u_clockMeta.x == 1, aw, ah, at));
+    }
+    if (abs(lpM.x) < aw + 0.025 && abs(lpM.y) < ah + 0.025) {
+      dAp = min(dAp, letterMSdf(lpM, aw, ah, at));
+    }
+    apCore = smoothstep(0.005, -0.002, dAp) * 0.72;
+    apHalo = smoothstep(0.026, -0.003, dAp) * 0.30;
+  }
+
+  float digCore = smoothstep(0.007, -0.003, dCore);
+  float digHalo = smoothstep(0.042, -0.004, dCore);
+  return vec2(max(max(digCore, colonCore), apCore), max(max(digHalo, colonHalo), apHalo));
 }
 
 vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
@@ -1476,20 +1616,28 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
     return mix(baseBg, ink, clamp(cov * alpha * u_idleAlpha, 0.0, 1.0));
   }
 
-  // Mode 4: CRT Standby Static \u2014 moody low-contrast ASCII snow + gentle interference bar.
+  // Mode 4: CRT Standby Static \u2014 moody ASCII snow with giant tall 12-hour clock ingrained in static.
   float tick = floor(u_idleTime * 18.0);
   float snow = hash12(vec2(cell) + tick * 1.37);
   float bar = smoothstep(0.92, 1.0, sin(uv.y * 5.0 - u_idleTime * 0.85));
-  float grainVal = clamp(snow * 0.62 + bar * 0.26 + spot * 0.16, 0.0, 1.0);
+  vec2 clk = evalStandbyClock(gp, aspect);
+  float clkCore = clk.x;
+  float clkHalo = clk.y;
+
+  float bgGrain = clamp(snow * 0.62 + bar * 0.24 + spot * 0.16, 0.0, 1.0);
+  float clkGrain = clamp(0.28 + snow * 0.42 + bar * 0.16 + spot * 0.16 + audioBoost * 0.10, 0.0, 1.0);
+  float grainVal = mix(bgGrain, clkGrain, clkCore);
+  grainVal = clamp(grainVal + clkHalo * 0.05 * (1.0 - clkCore), 0.0, 1.0);
   if (grainVal < 0.34) return baseBg;
 
   float steps = float(max(1, u_glyphCount - 1));
   int idx = clamp(1 + int(floor((grainVal - 0.34) / 0.66 * steps)), 1, max(1, u_glyphCount - 1));
   float cov = sampleAtlas(idx, inCell);
-  vec3 snowBase = mix(vec3(0.22, 0.25, 0.32), u_idleColor * 0.52, 0.38);
-  vec3 snowPeak = mix(vec3(0.48, 0.54, 0.64), idleHi, 0.52);
-  vec3 snowInk = applySat(mix(snowBase, snowPeak, bar + spot * 0.45));
-  float snowAlpha = (0.14 + 0.20 * grainVal + bar * 0.12 + spot * 0.18) * u_idleAlpha;
+  vec3 snowBase = mix(vec3(0.20, 0.23, 0.30), u_idleColor * 0.48, 0.36);
+  vec3 snowPeak = mix(vec3(0.46, 0.52, 0.62), idleHi, 0.50);
+  vec3 snowInk = applySat(mix(snowBase, snowPeak, clamp(bar * 0.75 + spot * 0.45 + clkCore * 0.36 + clkHalo * 0.10, 0.0, 1.0)));
+  snowInk = clamp(snowInk * (1.0 + clkCore * (0.08 + audioBoost * 0.14) + spot * 0.26), 0.0, 1.0);
+  float snowAlpha = (0.14 + 0.18 * grainVal + bar * 0.10 + spot * 0.16 + clkCore * 0.18 + clkHalo * 0.04) * u_idleAlpha;
   return mix(baseBg, snowInk, clamp(cov * snowAlpha, 0.0, 1.0));
 }
 
@@ -1945,6 +2093,8 @@ void main() {
     "u_idleAlpha",
     "u_idleCenterX",
     "u_idleColor",
+    "u_clockDigits",
+    "u_clockMeta",
     "u_washA",
     "u_washB",
     "u_washC",
@@ -2377,7 +2527,7 @@ void main() {
           idleAlpha,
           idleColor: settings.idleColor,
           promptCursorOn: cursorOn,
-          clock24: formatClock24(/* @__PURE__ */ new Date()),
+          clockText: formatClock(/* @__PURE__ */ new Date(), settings.clockFormat),
           showAlbumTitle: settings.showAlbumTitle,
           miniEq: [
             audioFrame.bass,
@@ -2457,6 +2607,9 @@ void main() {
       gl.uniform1f(u.u_idleAlpha, idleAlpha);
       gl.uniform1f(u.u_idleCenterX, 0.5);
       gl.uniform3f(u.u_idleColor, ...settings.idleColor);
+      const clk = getClockDigits(/* @__PURE__ */ new Date(), settings.clockFormat);
+      gl.uniform4i(u.u_clockDigits, clk.d0, clk.d1, clk.d2, clk.d3);
+      gl.uniform2i(u.u_clockMeta, clk.meridiem, clk.colonOn ? 1 : 0);
       gl.uniform3f(u.u_washA, ...currentWash[0]);
       gl.uniform3f(u.u_washB, ...currentWash[1]);
       gl.uniform3f(u.u_washC, ...currentWash[2]);
@@ -2833,7 +2986,7 @@ void main() {
         scheduleDraw();
       },
       updateSettings(patch) {
-        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.alwaysShowIdle !== void 0 && patch.alwaysShowIdle !== settings.alwaysShowIdle || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.showCaptionSwatches !== void 0 && patch.showCaptionSwatches !== settings.showCaptionSwatches || patch.showCaptionEq !== void 0 && patch.showCaptionEq !== settings.showCaptionEq || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight || patch.showAlbumTitle !== void 0 && patch.showAlbumTitle !== settings.showAlbumTitle || patch.idleColor !== void 0;
+        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.alwaysShowIdle !== void 0 && patch.alwaysShowIdle !== settings.alwaysShowIdle || patch.clockFormat !== void 0 && patch.clockFormat !== settings.clockFormat || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.showCaptionSwatches !== void 0 && patch.showCaptionSwatches !== settings.showCaptionSwatches || patch.showCaptionEq !== void 0 && patch.showCaptionEq !== settings.showCaptionEq || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight || patch.showAlbumTitle !== void 0 && patch.showAlbumTitle !== settings.showAlbumTitle || patch.idleColor !== void 0;
         const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
         Object.assign(settings, patch);
         if (settings.transitionStyle === "none") {
@@ -2915,6 +3068,7 @@ void main() {
     "signal"
   ];
   var IDLE_MODES = ["off", "prompt", "torus", "scope", "static"];
+  var CLOCK_FORMATS = ["12h", "24h"];
   var CAPTION_STYLES = ["off", "percent", "bar"];
   var PCT_SLIDERS = [
     ["ambientWash", 150],
@@ -2962,6 +3116,10 @@ void main() {
         const idle = props.idleMode?.value;
         if (typeof idle === "string" && IDLE_MODES.includes(idle)) {
           patch.idleMode = idle;
+        }
+        const clkFmt = props.clockFormat?.value;
+        if (typeof clkFmt === "string" && CLOCK_FORMATS.includes(clkFmt)) {
+          patch.clockFormat = clkFmt;
         }
         const caption = props.captionStyle?.value;
         if (typeof caption === "string" && CAPTION_STYLES.includes(caption)) {

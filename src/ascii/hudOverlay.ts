@@ -29,7 +29,7 @@ export interface HudPaintOptions {
   idleAlpha: number;
   idleColor: Rgb01;
   promptCursorOn: boolean;
-  clock24: string;
+  clockText: string;
   showAlbumTitle: boolean;
   miniEq: readonly [number, number, number, number];
 }
@@ -110,7 +110,7 @@ export function createHudOverlay(): HudOverlay {
     const userHost = 'admin@localhost';
     const tilde = ' ~';
     const clockSep = ' · ';
-    const clockStr = opts.clock24;
+    const clockStr = opts.clockText;
     const promptGlyph = '❯ ';
 
     const charW = ctx.measureText('M').width;
@@ -177,59 +177,6 @@ export function createHudOverlay(): HudOverlay {
     }
   }
 
-  function paintStaticBadge(
-    width: number,
-    height: number,
-    dpr: number,
-    opts: HudPaintOptions
-  ): void {
-    const alpha = Math.min(1, Math.max(0, opts.idleAlpha));
-    if (alpha <= 0.01) return;
-
-    const mainPx = Math.round(13 * dpr);
-    const subPx = Math.round(10 * dpr);
-    const label = 'NO SIGNAL';
-    const subLabel = opts.clock24;
-
-    ctx.font = `${mainPx}px ${FONT_STACK}`;
-    const mainW = ctx.measureText(label).width;
-    const dotSize = Math.round(5 * dpr);
-    const dotGap = Math.round(10 * dpr);
-    const padX = Math.round(24 * dpr);
-    const padY = Math.round(14 * dpr);
-    const boxW = Math.round(mainW + dotSize + dotGap + padX * 2);
-    const boxH = Math.round(mainPx + subPx + Math.round(10 * dpr) + padY * 2);
-
-    const boxX = Math.round((width - boxW) / 2);
-    const boxY = Math.round((height - boxH) / 2);
-
-    const idleBase = applySaturation(opts.idleColor, opts.saturation);
-
-    // Subtle dark-glass terminal panel behind badge so snow never muddies text
-    ctx.fillStyle = `rgba(6, 8, 13, ${0.78 * alpha})`;
-    ctx.fillRect(boxX, boxY, boxW, boxH);
-    ctx.strokeStyle = toCssRgb(idleBase, 0.42 * alpha);
-    ctx.lineWidth = Math.max(1, Math.round(1 * dpr));
-    ctx.strokeRect(boxX + 0.5, boxY + 0.5, boxW - 1, boxH - 1);
-
-    const rowY = boxY + padY + Math.round(mainPx * 0.52);
-    const rowStartX = boxX + padX;
-    ctx.fillStyle = toCssRgb(idleBase, (opts.promptCursorOn ? 0.95 : 0.25) * alpha);
-    ctx.beginPath();
-    ctx.arc(rowStartX + dotSize / 2, rowY, dotSize / 2, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.textBaseline = 'middle';
-    ctx.textAlign = 'left';
-    ctx.fillStyle = `rgba(232, 240, 252, ${0.92 * alpha})`;
-    ctx.fillText(label, rowStartX + dotSize + dotGap, rowY);
-
-    ctx.font = `${subPx}px ${FONT_STACK}`;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = `rgba(170, 186, 212, ${0.62 * alpha})`;
-    ctx.fillText(subLabel, boxX + boxW / 2, boxY + boxH - padY - Math.round(subPx * 0.42));
-  }
-
   function paint(
     width: number,
     height: number,
@@ -250,8 +197,6 @@ export function createHudOverlay(): HudOverlay {
     const showSwatches = showTrackHud && opts.showCaptionSwatches && hud.swatches.length > 0;
     const showPromptIdle =
       !hud.hasImage && opts.idleMode === 'prompt' && opts.idleAlpha > 0.01;
-    const showStaticIdle =
-      !hud.hasImage && opts.idleMode === 'static' && opts.idleAlpha > 0.01;
 
     const eqKey = showMiniEq
       ? opts.miniEq.map((v) => Math.round(v * 20)).join(',')
@@ -291,13 +236,13 @@ export function createHudOverlay(): HudOverlay {
         swatchKey,
         eqKey,
       ].join('|');
-    } else if (showPromptIdle || showStaticIdle) {
+    } else if (showPromptIdle) {
       nextKey = [
-        showPromptIdle ? 'prompt' : 'static',
+        'prompt',
         width,
         height,
         dpr,
-        opts.clock24,
+        opts.clockText,
         opts.promptCursorOn ? '1' : '0',
         opts.saturation.toFixed(2),
         opts.idleAlpha.toFixed(2),
@@ -314,10 +259,6 @@ export function createHudOverlay(): HudOverlay {
 
     if (showPromptIdle) {
       paintIdlePrompt(width, height, dpr, opts);
-      return true;
-    }
-    if (showStaticIdle) {
-      paintStaticBadge(width, height, dpr, opts);
       return true;
     }
 
