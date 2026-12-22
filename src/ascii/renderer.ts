@@ -373,8 +373,16 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     return window.devicePixelRatio || 1;
   }
 
+  function forceIdle(): boolean {
+    return settings.alwaysShowIdle && settings.idleMode !== 'off';
+  }
+
+  function effectiveImage(): HTMLImageElement | null {
+    return forceIdle() ? null : image;
+  }
+
   function washEnabled(): boolean {
-    return Boolean(image) && settings.ambientWash > 0;
+    return Boolean(effectiveImage()) && settings.ambientWash > 0;
   }
 
   function updateWashTarget(): void {
@@ -482,8 +490,9 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     const captionReserve =
       settings.captionStyle !== 'off' ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
 
+    const activeImg = effectiveImage();
     const prevRect =
-      hasPrev && prevW > 0 && prevH > 0
+      !forceIdle() && hasPrev && prevW > 0 && prevH > 0
         ? computeCoverRect(
             w,
             h,
@@ -497,7 +506,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
           )
         : null;
 
-    if (!image) {
+    if (!activeImg) {
       grid = null;
       return { width: w, height: h, ratio, rect: null, prevRect };
     }
@@ -530,8 +539,9 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     rect: CoverRect | null,
     idleAlpha: number
   ): void {
+    const activeImg = effectiveImage();
     let captionReveal = 1;
-    if (captionTypeActive && image) {
+    if (captionTypeActive && activeImg) {
       const elapsed = Math.max(0, now - captionRevealStartMs);
       if (elapsed >= TYPEWRITER_DURATION_MS) {
         captionTypeActive = false;
@@ -548,7 +558,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
       rect,
       {
         ...hudState,
-        hasImage: Boolean(image),
+        hasImage: Boolean(activeImg),
         swatches: paletteSwatches,
         accent: hudAccent,
       },
@@ -648,7 +658,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     gl.uniform1f(u.u_chromaWeight, TUNING.chromaWeight);
     gl.uniform1f(u.u_saturation, settings.saturation);
 
-    gl.uniform1i(u.u_transMode, transActive ? TRANS_MODE_ID[transMode] : 0);
+    gl.uniform1i(u.u_transMode, !forceIdle() && transActive ? TRANS_MODE_ID[transMode] : 0);
     gl.uniform1f(u.u_transProgress, transProgress);
     gl.uniform1i(u.u_transKind, transKind);
     gl.uniform1f(u.u_transSeed, transSeed);
@@ -806,15 +816,16 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
       sceneDirty = true;
     }
 
+    const activeImg = effectiveImage();
     if (
-      (playing && image && settings.vhs > 0) ||
-      transActive ||
+      (playing && activeImg && settings.vhs > 0) ||
+      (!forceIdle() && transActive) ||
       liveAudio ||
-      (!image && settings.idleMode !== 'off' && settings.vhs > 0)
+      (!activeImg && settings.idleMode !== 'off' && settings.vhs > 0)
     ) {
       lastTimeSec = (lastTimeSec + dtSec) % 3600;
     }
-    if (!image || (transActive && (transKind === 1 || transKind === 2))) {
+    if (!activeImg || (!forceIdle() && transActive && (transKind === 1 || transKind === 2))) {
       if (settings.idleMode === 'torus' || settings.idleMode === 'scope' || settings.idleMode === 'static') {
         const speedBoost = 1 + (liveAudio ? audioFrame.energy * 1.15 * settings.audioReactivity : 0);
         idleTimeSec = (idleTimeSec + dtSec * speedBoost) % 3600;
@@ -836,7 +847,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     }
 
     let idleAlpha = 0;
-    if (!image && !transActive) {
+    if (forceIdle() || (!activeImg && !transActive)) {
       idleAlpha = 1;
     } else if (transActive && transKind === 1) {
       idleAlpha = 1 - transProgress;
@@ -867,11 +878,14 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
   }
 
   function captionEqActive(): boolean {
-    return settings.captionStyle !== 'off' && settings.showCaptionEq;
+    return Boolean(effectiveImage()) && settings.captionStyle !== 'off' && settings.showCaptionEq;
   }
 
   function shouldAnimate(): boolean {
-    if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning) return true;
+    const activeImg = effectiveImage();
+    if ((!forceIdle() && (transActive || captionTypeActive)) || washTransitioning || coverAlphaTransitioning) {
+      return true;
+    }
     if (
       (audioFrame.active || audioWakePending) &&
       (settings.audioReactivity > 0 || captionEqActive())
@@ -881,31 +895,31 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     if ((mouseFrame.active > 0 || mouseWakePending) && settings.mouseSpotlight) {
       return true;
     }
-    if (Boolean(image) && playing && settings.vhs > 0) return true;
-    if (!image && settings.idleMode !== 'off') return true;
+    if (Boolean(activeImg) && playing && settings.vhs > 0) return true;
+    if (!activeImg && settings.idleMode !== 'off') return true;
     return false;
   }
 
   function getMinFrameGapMs(): number {
+    const activeImg = effectiveImage();
     const liveAudio =
       (audioFrame.active || audioWakePending) &&
       (settings.audioReactivity > 0 || captionEqActive());
     const liveMouse = (mouseFrame.active > 0 || mouseWakePending) && settings.mouseSpotlight;
     if (
-      transActive ||
-      captionTypeActive ||
+      (!forceIdle() && (transActive || captionTypeActive)) ||
       washTransitioning ||
       coverAlphaTransitioning ||
       liveAudio ||
       liveMouse ||
-      (Boolean(image) && playing)
+      (Boolean(activeImg) && playing)
     ) {
       return 0; // Full 60 fps during transitions, typewriter, fade, live audio/mouse, and playback
     }
-    if (!image && settings.idleMode === 'prompt' && settings.vhs <= 0) {
+    if (!activeImg && settings.idleMode === 'prompt' && settings.vhs <= 0) {
       return IDLE_PROMPT_FRAME_MS;
     }
-    if (!image && settings.idleMode !== 'off') {
+    if (!activeImg && settings.idleMode !== 'off') {
       return IDLE_FAST_FRAME_MS;
     }
     return 0;
@@ -1067,7 +1081,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
       audioAnalyzer.ingest(bins);
       let hasEnergy = false;
       for (let i = 0; i < bins.length && i < 128; i++) {
-        if (Number(bins[i]) > 0.005) {
+        if (Number(bins[i]) > 0.0008) {
           hasEnergy = true;
           break;
         }
@@ -1098,6 +1112,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
         (patch.saturation !== undefined && patch.saturation !== settings.saturation) ||
         (patch.rampStyle !== undefined && patch.rampStyle !== settings.rampStyle) ||
         (patch.idleMode !== undefined && patch.idleMode !== settings.idleMode) ||
+        (patch.alwaysShowIdle !== undefined && patch.alwaysShowIdle !== settings.alwaysShowIdle) ||
         (patch.captionStyle !== undefined && patch.captionStyle !== settings.captionStyle) ||
         (patch.showCaptionSwatches !== undefined && patch.showCaptionSwatches !== settings.showCaptionSwatches) ||
         (patch.showCaptionEq !== undefined && patch.showCaptionEq !== settings.showCaptionEq) ||

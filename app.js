@@ -19,12 +19,14 @@
     const next = Math.floor(Math.pow((i + 1) / EQ_BAR_COUNT, 1.55) * 55);
     return [start, Math.max(start, next - 1)];
   });
+  var GAIN_FLOOR = 0.025;
+  var SILENCE_FLOOR = 6e-4;
   function createAudioAnalyzer() {
     let rawBass = 0;
     let rawMid = 0;
     let rawTreble = 0;
     const rawBars = new Float32Array(EQ_BAR_COUNT);
-    let gainPeak = 0.18;
+    let gainPeak = GAIN_FLOOR;
     let bass = 0;
     let mid = 0;
     let treble = 0;
@@ -75,10 +77,11 @@
         rawBars.fill(0);
       }
       const rawPeak = Math.max(rawBass, rawMid, rawTreble);
-      gainPeak = Math.max(0.18, gainPeak - 0.45 * dt, rawPeak);
-      const nBass = clamp01(rawBass / gainPeak);
-      const nMid = clamp01(rawMid / gainPeak);
-      const nTreble = clamp01(rawTreble / gainPeak);
+      const quietGate = rawPeak < SILENCE_FLOOR ? 0 : 1;
+      gainPeak = Math.max(GAIN_FLOOR, gainPeak * Math.exp(-dt * 1.4), rawPeak);
+      const nBass = clamp01(rawBass * quietGate / gainPeak);
+      const nMid = clamp01(rawMid * quietGate / gainPeak);
+      const nTreble = clamp01(rawTreble * quietGate / gainPeak);
       const attackK = 1 - Math.exp(-dt * 26);
       const releaseK = 1 - Math.exp(-dt * 7.5);
       const slowK = 1 - Math.exp(-dt * 2.2);
@@ -93,7 +96,7 @@
       treblePeak = smoothEnv(treblePeak, rawTreblePeak, attackK, 1 - Math.exp(-dt * 13));
       let maxBar = 0;
       for (let b = 0; b < EQ_BAR_COUNT; b++) {
-        const target = clamp01(rawBars[b] / gainPeak);
+        const target = clamp01(rawBars[b] * quietGate / gainPeak);
         bars[b] = smoothEnv(bars[b], target, attackK, releaseK);
         if (bars[b] < 4e-3) bars[b] = 0;
         if (bars[b] > maxBar) maxBar = bars[b];
@@ -424,14 +427,15 @@
     rampStyle: "code",
     transitionStyle: "scanline",
     idleMode: "prompt",
-    captionStyle: "percent",
+    alwaysShowIdle: false,
+    captionStyle: "bar",
     showCaptionSwatches: true,
     showCaptionEq: false,
     ambientWash: 0.75,
     bloom: 0.55,
     fisheye: 0.22,
     vhs: 0.35,
-    audioReactivity: 0.75,
+    audioReactivity: 1,
     mouseSpotlight: true,
     showAlbumTitle: false,
     idleColor: [0.42, 0.72, 1]
@@ -2198,8 +2202,14 @@ void main() {
     function dpr() {
       return window.devicePixelRatio || 1;
     }
+    function forceIdle() {
+      return settings.alwaysShowIdle && settings.idleMode !== "off";
+    }
+    function effectiveImage() {
+      return forceIdle() ? null : image;
+    }
     function washEnabled() {
-      return Boolean(image) && settings.ambientWash > 0;
+      return Boolean(effectiveImage()) && settings.ambientWash > 0;
     }
     function updateWashTarget() {
       const nextStrength = washEnabled() ? settings.ambientWash * (paused ? 0.55 : 1) : 0;
@@ -2287,7 +2297,8 @@ void main() {
       sizeTarget(gl, res.fboBloomA, bw, bh);
       sizeTarget(gl, res.fboBloomB, bw, bh);
       const captionReserve = settings.captionStyle !== "off" ? Math.round(CAPTION_RESERVED_CSS_PX * ratio) : 0;
-      const prevRect = hasPrev && prevW > 0 && prevH > 0 ? computeCoverRect(
+      const activeImg = effectiveImage();
+      const prevRect = !forceIdle() && hasPrev && prevW > 0 && prevH > 0 ? computeCoverRect(
         w,
         h,
         prevW,
@@ -2298,7 +2309,7 @@ void main() {
         0,
         captionReserve
       ) : null;
-      if (!image) {
+      if (!activeImg) {
         grid = null;
         return { width: w, height: h, ratio, rect: null, prevRect };
       }
@@ -2320,8 +2331,9 @@ void main() {
       return { width: w, height: h, ratio, rect, prevRect };
     }
     function syncHudTexture(now, w, h, ratio, rect, idleAlpha) {
+      const activeImg = effectiveImage();
       let captionReveal = 1;
-      if (captionTypeActive && image) {
+      if (captionTypeActive && activeImg) {
         const elapsed = Math.max(0, now - captionRevealStartMs);
         if (elapsed >= TYPEWRITER_DURATION_MS) {
           captionTypeActive = false;
@@ -2337,7 +2349,7 @@ void main() {
         rect,
         {
           ...hudState,
-          hasImage: Boolean(image),
+          hasImage: Boolean(activeImg),
           swatches: paletteSwatches,
           accent: hudAccent
         },
@@ -2422,7 +2434,7 @@ void main() {
       gl.uniform1f(u.u_sharpen, TUNING.sharpen);
       gl.uniform1f(u.u_chromaWeight, TUNING.chromaWeight);
       gl.uniform1f(u.u_saturation, settings.saturation);
-      gl.uniform1i(u.u_transMode, transActive ? TRANS_MODE_ID[transMode] : 0);
+      gl.uniform1i(u.u_transMode, !forceIdle() && transActive ? TRANS_MODE_ID[transMode] : 0);
       gl.uniform1f(u.u_transProgress, transProgress);
       gl.uniform1i(u.u_transKind, transKind);
       gl.uniform1f(u.u_transSeed, transSeed);
@@ -2552,10 +2564,11 @@ void main() {
       if (liveAudio || liveMouse || prevAudioActive !== audioFrame.active || prevMouseActive !== mouseFrame.active > 0) {
         sceneDirty = true;
       }
-      if (playing && image && settings.vhs > 0 || transActive || liveAudio || !image && settings.idleMode !== "off" && settings.vhs > 0) {
+      const activeImg = effectiveImage();
+      if (playing && activeImg && settings.vhs > 0 || !forceIdle() && transActive || liveAudio || !activeImg && settings.idleMode !== "off" && settings.vhs > 0) {
         lastTimeSec = (lastTimeSec + dtSec) % 3600;
       }
-      if (!image || transActive && (transKind === 1 || transKind === 2)) {
+      if (!activeImg || !forceIdle() && transActive && (transKind === 1 || transKind === 2)) {
         if (settings.idleMode === "torus" || settings.idleMode === "scope" || settings.idleMode === "static") {
           const speedBoost = 1 + (liveAudio ? audioFrame.energy * 1.15 * settings.audioReactivity : 0);
           idleTimeSec = (idleTimeSec + dtSec * speedBoost) % 3600;
@@ -2575,7 +2588,7 @@ void main() {
         sceneDirty = true;
       }
       let idleAlpha = 0;
-      if (!image && !transActive) {
+      if (forceIdle() || !activeImg && !transActive) {
         idleAlpha = 1;
       } else if (transActive && transKind === 1) {
         idleAlpha = 1 - transProgress;
@@ -2601,30 +2614,34 @@ void main() {
       renderCompositePass(w, h, lastTimeSec);
     }
     function captionEqActive() {
-      return settings.captionStyle !== "off" && settings.showCaptionEq;
+      return Boolean(effectiveImage()) && settings.captionStyle !== "off" && settings.showCaptionEq;
     }
     function shouldAnimate() {
-      if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning) return true;
+      const activeImg = effectiveImage();
+      if (!forceIdle() && (transActive || captionTypeActive) || washTransitioning || coverAlphaTransitioning) {
+        return true;
+      }
       if ((audioFrame.active || audioWakePending) && (settings.audioReactivity > 0 || captionEqActive())) {
         return true;
       }
       if ((mouseFrame.active > 0 || mouseWakePending) && settings.mouseSpotlight) {
         return true;
       }
-      if (Boolean(image) && playing && settings.vhs > 0) return true;
-      if (!image && settings.idleMode !== "off") return true;
+      if (Boolean(activeImg) && playing && settings.vhs > 0) return true;
+      if (!activeImg && settings.idleMode !== "off") return true;
       return false;
     }
     function getMinFrameGapMs() {
+      const activeImg = effectiveImage();
       const liveAudio = (audioFrame.active || audioWakePending) && (settings.audioReactivity > 0 || captionEqActive());
       const liveMouse = (mouseFrame.active > 0 || mouseWakePending) && settings.mouseSpotlight;
-      if (transActive || captionTypeActive || washTransitioning || coverAlphaTransitioning || liveAudio || liveMouse || Boolean(image) && playing) {
+      if (!forceIdle() && (transActive || captionTypeActive) || washTransitioning || coverAlphaTransitioning || liveAudio || liveMouse || Boolean(activeImg) && playing) {
         return 0;
       }
-      if (!image && settings.idleMode === "prompt" && settings.vhs <= 0) {
+      if (!activeImg && settings.idleMode === "prompt" && settings.vhs <= 0) {
         return IDLE_PROMPT_FRAME_MS;
       }
-      if (!image && settings.idleMode !== "off") {
+      if (!activeImg && settings.idleMode !== "off") {
         return IDLE_FAST_FRAME_MS;
       }
       return 0;
@@ -2771,7 +2788,7 @@ void main() {
         audioAnalyzer.ingest(bins);
         let hasEnergy = false;
         for (let i = 0; i < bins.length && i < 128; i++) {
-          if (Number(bins[i]) > 5e-3) {
+          if (Number(bins[i]) > 8e-4) {
             hasEnergy = true;
             break;
           }
@@ -2795,7 +2812,7 @@ void main() {
         scheduleDraw();
       },
       updateSettings(patch) {
-        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.showCaptionSwatches !== void 0 && patch.showCaptionSwatches !== settings.showCaptionSwatches || patch.showCaptionEq !== void 0 && patch.showCaptionEq !== settings.showCaptionEq || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight || patch.showAlbumTitle !== void 0 && patch.showAlbumTitle !== settings.showAlbumTitle || patch.idleColor !== void 0;
+        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.alwaysShowIdle !== void 0 && patch.alwaysShowIdle !== settings.alwaysShowIdle || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.showCaptionSwatches !== void 0 && patch.showCaptionSwatches !== settings.showCaptionSwatches || patch.showCaptionEq !== void 0 && patch.showCaptionEq !== settings.showCaptionEq || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight || patch.showAlbumTitle !== void 0 && patch.showAlbumTitle !== settings.showAlbumTitle || patch.idleColor !== void 0;
         const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
         Object.assign(settings, patch);
         if (settings.transitionStyle === "none") {
@@ -2883,9 +2900,10 @@ void main() {
     ["bloom", 150],
     ["fisheye", 100],
     ["vhs", 100],
-    ["audioReactivity", 150]
+    ["audioReactivity", 200]
   ];
   var BOOL_TOGGLES = [
+    "alwaysShowIdle",
     "showCaptionSwatches",
     "showCaptionEq",
     "showAlbumTitle",
@@ -3070,7 +3088,7 @@ void main() {
         if (activeState) {
           let hasSignal = false;
           for (let i = 0; i < bins.length && i < 128; i++) {
-            if (Number(bins[i]) > 5e-3) {
+            if (Number(bins[i]) > 8e-4) {
               hasSignal = true;
               break;
             }

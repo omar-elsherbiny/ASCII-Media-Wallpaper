@@ -4,6 +4,14 @@
 	"file": "index.html",
 	"general": {
 		"properties": {
+			"alwaysShowIdle": {
+				"condition": "idleMode.value != 'off'",
+				"index": 14,
+				"order": 114,
+				"text": "Always Show Idle Screen",
+				"type": "bool",
+				"value": false
+			},
 			"ambientWash": {
 				"editable": true,
 				"index": 4,
@@ -16,20 +24,20 @@
 			},
 			"audioReactivity": {
 				"editable": true,
-				"index": 18,
-				"max": 150,
+				"index": 19,
+				"max": 200,
 				"min": 0,
-				"order": 118,
+				"order": 119,
 				"text": "Audio Reactivity (%)",
 				"type": "slider",
-				"value": 75
+				"value": 100
 			},
 			"bloom": {
 				"editable": true,
-				"index": 15,
+				"index": 16,
 				"max": 150,
 				"min": 0,
-				"order": 115,
+				"order": 116,
 				"text": "Bloom (%)",
 				"type": "slider",
 				"value": 55
@@ -53,7 +61,7 @@
 				"order": 106,
 				"text": "Caption Style",
 				"type": "combo",
-				"value": "percent"
+				"value": "bar"
 			},
 			"cellSize": {
 				"editable": true,
@@ -67,10 +75,10 @@
 			},
 			"fisheye": {
 				"editable": true,
-				"index": 16,
+				"index": 17,
 				"max": 100,
 				"min": 0,
-				"order": 116,
+				"order": 117,
 				"text": "Fisheye Curve (%)",
 				"type": "slider",
 				"value": 22
@@ -113,8 +121,8 @@
 				"value": "prompt"
 			},
 			"mouseSpotlight": {
-				"index": 19,
-				"order": 119,
+				"index": 20,
+				"order": 120,
 				"text": "Mouse Spotlight",
 				"type": "bool",
 				"value": true
@@ -163,8 +171,8 @@
 				"value": 125
 			},
 			"schemecolor": {
-				"index": 20,
-				"order": 120,
+				"index": 21,
+				"order": 121,
 				"text": "ui_browse_properties_scheme_color",
 				"type": "color",
 				"value": "0 0 0"
@@ -182,8 +190,8 @@
 				"type": "text"
 			},
 			"sectionCrt": {
-				"index": 14,
-				"order": 114,
+				"index": 15,
+				"order": 115,
 				"text": "<h4>CRT &amp; Reactivity</h4>",
 				"type": "text"
 			},
@@ -244,10 +252,10 @@
 			},
 			"vhs": {
 				"editable": true,
-				"index": 17,
+				"index": 18,
 				"max": 100,
 				"min": 0,
-				"order": 117,
+				"order": 118,
 				"text": "VHS Effect (%)",
 				"type": "slider",
 				"value": 35

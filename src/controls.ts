@@ -31,10 +31,11 @@ const PCT_SLIDERS = [
   ['bloom', 150],
   ['fisheye', 100],
   ['vhs', 100],
-  ['audioReactivity', 150],
+  ['audioReactivity', 200],
 ] as const;
 
 const BOOL_TOGGLES = [
+  'alwaysShowIdle',
   'showCaptionSwatches',
   'showCaptionEq',
   'showAlbumTitle',

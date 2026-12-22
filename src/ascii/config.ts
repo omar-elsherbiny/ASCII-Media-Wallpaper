@@ -22,6 +22,8 @@ export interface AsciiSettings {
   transitionStyle: TransitionStyle;
   /** Full-screen CRT animation when no media is playing. */
   idleMode: IdleMode;
+  /** Keep the selected idle screen active even while media is playing. */
+  alwaysShowIdle: boolean;
   /** In-universe track caption mode beneath the ASCII art. */
   captionStyle: CaptionStyle;
   /** Show ColorThief palette swatches in the track caption. */
@@ -52,14 +54,15 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   rampStyle: 'code',
   transitionStyle: 'scanline',
   idleMode: 'prompt',
-  captionStyle: 'percent',
+  alwaysShowIdle: false,
+  captionStyle: 'bar',
   showCaptionSwatches: true,
   showCaptionEq: false,
   ambientWash: 0.75,
   bloom: 0.55,
   fisheye: 0.22,
   vhs: 0.35,
-  audioReactivity: 0.75,
+  audioReactivity: 1.0,
   mouseSpotlight: true,
   showAlbumTitle: false,
   idleColor: [0.42, 0.72, 1.0],

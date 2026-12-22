@@ -165,7 +165,7 @@ export function createUI(): UI {
       if (activeState) {
         let hasSignal = false;
         for (let i = 0; i < bins.length && i < 128; i++) {
-          if (Number(bins[i]) > 0.005) {
+          if (Number(bins[i]) > 0.0008) {
             hasSignal = true;
             break;
           }
