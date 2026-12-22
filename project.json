@@ -3,58 +3,177 @@
 	"description": "Real-time WebGL2 ASCII album cover renderer with CRT phosphor bloom, VHS distortion, audio and mouse reactivity, track transitions, and animated idle screens. Enable Media Integration in Wallpaper Engine settings to display now-playing artwork.",
 	"file": "index.html",
 	"general": {
-		"supportsaudioprocessing": true,
 		"properties": {
+			"ambientWash": {
+				"editable": true,
+				"index": 4,
+				"max": 150,
+				"min": 0,
+				"order": 104,
+				"text": "Ambient Glow (%)",
+				"type": "slider",
+				"value": 75
+			},
+			"audioReactivity": {
+				"editable": true,
+				"index": 18,
+				"max": 150,
+				"min": 0,
+				"order": 118,
+				"text": "Audio Reactivity (%)",
+				"type": "slider",
+				"value": 75
+			},
+			"bloom": {
+				"editable": true,
+				"index": 15,
+				"max": 150,
+				"min": 0,
+				"order": 115,
+				"text": "Bloom (%)",
+				"type": "slider",
+				"value": 55
+			},
+			"captionStyle": {
+				"index": 6,
+				"options": [
+					{
+						"label": "Off",
+						"value": "off"
+					},
+					{
+						"label": "Text + Percent",
+						"value": "percent"
+					},
+					{
+						"label": "Text + Progress Bar",
+						"value": "bar"
+					}
+				],
+				"order": 106,
+				"text": "Caption Style",
+				"type": "combo",
+				"value": "percent"
+			},
+			"cellSize": {
+				"editable": true,
+				"index": 2,
+				"max": 20,
+				"min": 5,
+				"order": 102,
+				"text": "Cell Size (px)",
+				"type": "slider",
+				"value": 10
+			},
+			"fisheye": {
+				"editable": true,
+				"index": 16,
+				"max": 100,
+				"min": 0,
+				"order": 116,
+				"text": "Fisheye Curve (%)",
+				"type": "slider",
+				"value": 22
+			},
+			"idleColor": {
+				"condition": "idleMode.value != 'off'",
+				"index": 13,
+				"order": 113,
+				"text": "Idle Color",
+				"type": "color",
+				"value": "0.42 0.72 1"
+			},
+			"idleMode": {
+				"index": 12,
+				"options": [
+					{
+						"label": "Off (Blank CRT)",
+						"value": "off"
+					},
+					{
+						"label": "Terminal Prompt",
+						"value": "prompt"
+					},
+					{
+						"label": "3D ASCII Torus",
+						"value": "torus"
+					},
+					{
+						"label": "ASCII Oscilloscope",
+						"value": "scope"
+					},
+					{
+						"label": "CRT Standby Static",
+						"value": "static"
+					}
+				],
+				"order": 112,
+				"text": "Idle Screen",
+				"type": "combo",
+				"value": "prompt"
+			},
+			"mouseSpotlight": {
+				"index": 19,
+				"order": 119,
+				"text": "Mouse Spotlight",
+				"type": "bool",
+				"value": true
+			},
+			"rampStyle": {
+				"index": 1,
+				"options": [
+					{
+						"label": "Code",
+						"value": "code"
+					},
+					{
+						"label": "Classic",
+						"value": "classic"
+					},
+					{
+						"label": "Minimal",
+						"value": "minimal"
+					},
+					{
+						"label": "Blocks",
+						"value": "blocks"
+					},
+					{
+						"label": "Katakana",
+						"value": "katakana"
+					},
+					{
+						"label": "Binary",
+						"value": "binary"
+					}
+				],
+				"order": 101,
+				"text": "ASCII Style",
+				"type": "combo",
+				"value": "code"
+			},
+			"saturation": {
+				"editable": true,
+				"index": 3,
+				"max": 200,
+				"min": 0,
+				"order": 103,
+				"text": "Saturation (%)",
+				"type": "slider",
+				"value": 125
+			},
+			"schemecolor": {
+				"index": 20,
+				"order": 120,
+				"text": "ui_browse_properties_scheme_color",
+				"type": "color",
+				"value": "0 0 0"
+			},
 			"sectionAscii": {
 				"index": 0,
 				"order": 100,
 				"text": "<h4>ASCII &amp; Color</h4>",
 				"type": "text"
-			},
-			"rampStyle": {
-				"index": 1,
-				"order": 101,
-				"text": "ASCII Style",
-				"type": "combo",
-				"value": "code",
-				"options": [
-					{ "label": "Code", "value": "code" },
-					{ "label": "Classic", "value": "classic" },
-					{ "label": "Minimal", "value": "minimal" },
-					{ "label": "Blocks", "value": "blocks" },
-					{ "label": "Katakana", "value": "katakana" },
-					{ "label": "Binary", "value": "binary" }
-				]
-			},
-			"cellSize": {
-				"index": 2,
-				"order": 102,
-				"text": "Cell Size (px)",
-				"type": "slider",
-				"value": 10,
-				"min": 5,
-				"max": 20,
-				"editable": true
-			},
-			"saturation": {
-				"index": 3,
-				"order": 103,
-				"text": "Saturation (%)",
-				"type": "slider",
-				"value": 125,
-				"min": 0,
-				"max": 200,
-				"editable": true
-			},
-			"ambientWash": {
-				"index": 4,
-				"order": 104,
-				"text": "Ambient Glow (%)",
-				"type": "slider",
-				"value": 75,
-				"min": 0,
-				"max": 150,
-				"editable": true
 			},
 			"sectionCaption": {
 				"index": 5,
@@ -62,17 +181,17 @@
 				"text": "<h4>Track Caption</h4>",
 				"type": "text"
 			},
-			"captionStyle": {
-				"index": 6,
-				"order": 106,
-				"text": "Caption Style",
-				"type": "combo",
-				"value": "percent",
-				"options": [
-					{ "label": "Off", "value": "off" },
-					{ "label": "Text + Percent", "value": "percent" },
-					{ "label": "Text + Progress Bar", "value": "bar" }
-				]
+			"sectionCrt": {
+				"index": 14,
+				"order": 114,
+				"text": "<h4>CRT &amp; Reactivity</h4>",
+				"type": "text"
+			},
+			"sectionIdle": {
+				"index": 10,
+				"order": 110,
+				"text": "<h4>Transitions &amp; Idle</h4>",
+				"type": "text"
 			},
 			"showAlbumTitle": {
 				"condition": "captionStyle.value != 'off'",
@@ -98,111 +217,53 @@
 				"type": "bool",
 				"value": true
 			},
-			"sectionIdle": {
-				"index": 10,
-				"order": 110,
-				"text": "<h4>Transitions &amp; Idle</h4>",
-				"type": "text"
-			},
 			"transitionStyle": {
 				"index": 11,
+				"options": [
+					{
+						"label": "Off",
+						"value": "none"
+					},
+					{
+						"label": "Scanline Print",
+						"value": "scanline"
+					},
+					{
+						"label": "CRT Power Beam",
+						"value": "beam"
+					},
+					{
+						"label": "Signal Lock",
+						"value": "signal"
+					}
+				],
 				"order": 111,
 				"text": "Track Transition",
 				"type": "combo",
-				"value": "scanline",
-				"options": [
-					{ "label": "Off", "value": "none" },
-					{ "label": "Scanline Print", "value": "scanline" },
-					{ "label": "CRT Power Beam", "value": "beam" },
-					{ "label": "Signal Lock", "value": "signal" }
-				]
-			},
-			"idleMode": {
-				"index": 12,
-				"order": 112,
-				"text": "Idle Screen",
-				"type": "combo",
-				"value": "prompt",
-				"options": [
-					{ "label": "Off (Blank CRT)", "value": "off" },
-					{ "label": "Terminal Prompt", "value": "prompt" },
-					{ "label": "3D ASCII Torus", "value": "torus" },
-					{ "label": "ASCII Oscilloscope", "value": "scope" },
-					{ "label": "CRT Standby Static", "value": "static" }
-				]
-			},
-			"idleColor": {
-				"condition": "idleMode.value != 'off'",
-				"index": 13,
-				"order": 113,
-				"text": "Idle Color",
-				"type": "color",
-				"value": "0.42 0.72 1"
-			},
-			"sectionCrt": {
-				"index": 14,
-				"order": 114,
-				"text": "<h4>CRT &amp; Reactivity</h4>",
-				"type": "text"
-			},
-			"bloom": {
-				"index": 15,
-				"order": 115,
-				"text": "Bloom (%)",
-				"type": "slider",
-				"value": 55,
-				"min": 0,
-				"max": 150,
-				"editable": true
-			},
-			"fisheye": {
-				"index": 16,
-				"order": 116,
-				"text": "Fisheye Curve (%)",
-				"type": "slider",
-				"value": 22,
-				"min": 0,
-				"max": 100,
-				"editable": true
+				"value": "scanline"
 			},
 			"vhs": {
+				"editable": true,
 				"index": 17,
+				"max": 100,
+				"min": 0,
 				"order": 117,
 				"text": "VHS Effect (%)",
 				"type": "slider",
-				"value": 35,
-				"min": 0,
-				"max": 100,
-				"editable": true
-			},
-			"audioReactivity": {
-				"index": 18,
-				"order": 118,
-				"text": "Audio Reactivity (%)",
-				"type": "slider",
-				"value": 75,
-				"min": 0,
-				"max": 150,
-				"editable": true
-			},
-			"mouseSpotlight": {
-				"index": 19,
-				"order": 119,
-				"text": "Mouse Spotlight",
-				"type": "bool",
-				"value": true
-			},
-			"schemecolor": {
-				"index": 20,
-				"order": 120,
-				"text": "ui_browse_properties_scheme_color",
-				"type": "color",
-				"value": "0 0 0"
+				"value": 35
 			}
-		}
+		},
+		"supportsaudioprocessing": true
 	},
 	"preview": "preview.gif",
-	"tags": ["Music", "Abstract", "Retro", "Technology"],
+	"ratingsex": "none",
+	"ratingviolence": "none",
+	"tags": [
+		"Music"
+	],
 	"title": "ASCII Media",
-	"type": "web"
+	"type": "web",
+	"version": 1,
+	"workshopid": "3860088406",
+	"workshopurl": "steam://url/CommunityFilePage/3860088406"
 }
