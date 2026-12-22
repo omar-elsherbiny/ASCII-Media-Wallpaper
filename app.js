@@ -1291,6 +1291,13 @@ vec3 sampleCell(sampler2D tex, vec2 cellTop, vec2 grid, float lod) {
   return textureLod(tex, uv, lod).rgb;
 }
 
+// Exact texel-center NEAREST lookup (avoids ANGLE D3D11 texelFetch flicker on small atlases).
+float sampleAtlas(int idx, ivec2 inCell) {
+  vec2 atlasSize = vec2(float(max(1, u_glyphCount * u_cell.x)), float(max(1, u_cell.y)));
+  vec2 uv = (vec2(float(idx * u_cell.x + inCell.x), float(u_cell.y - 1 - inCell.y)) + 0.5) / atlasSize;
+  return textureLod(u_atlas, uv, 0.0).a;
+}
+
 // Must match chromaBrightness() in src/ascii/math.ts.
 float brightness(vec3 c) {
   float luma = dot(c, LUMA);
@@ -1420,11 +1427,7 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
     float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
     float steps = float(max(1, u_glyphCount - 1));
     int idx = clamp(int(floor(lit * steps + 0.5 + (bayer - 0.5) * 0.55)), 1, max(1, u_glyphCount - 1));
-    float cov = texelFetch(
-      u_atlas,
-      ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
-      0
-    ).a;
+    float cov = sampleAtlas(idx, inCell);
 
     vec3 ink = applySat(mix(idleLo, idleHi, lit));
     ink = clamp(ink * (1.0 + spot * 0.35 + audioBoost * 0.2), 0.0, 1.0);
@@ -1465,11 +1468,7 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
     float val = signal > 0.01 ? signal : (isTick > 0.5 ? 0.24 : 0.14);
     float steps = float(max(1, u_glyphCount - 1));
     int idx = clamp(int(floor(val * steps + 0.5)), 1, max(1, u_glyphCount - 1));
-    float cov = texelFetch(
-      u_atlas,
-      ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
-      0
-    ).a;
+    float cov = sampleAtlas(idx, inCell);
 
     vec3 ink = signal > 0.01
       ? applySat(mix(idleLo, idleHi, trace1))
@@ -1488,11 +1487,7 @@ vec3 evalIdle(ivec2 px, vec2 uv, vec3 baseBg) {
 
   float steps = float(max(1, u_glyphCount - 1));
   int idx = clamp(1 + int(floor((grainVal - 0.34) / 0.66 * steps)), 1, max(1, u_glyphCount - 1));
-  float cov = texelFetch(
-    u_atlas,
-    ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
-    0
-  ).a;
+  float cov = sampleAtlas(idx, inCell);
   vec3 snowBase = mix(vec3(0.22, 0.25, 0.32), u_idleColor * 0.52, 0.38);
   vec3 snowPeak = mix(vec3(0.48, 0.54, 0.64), idleHi, 0.52);
   vec3 snowInk = applySat(mix(snowBase, snowPeak, bar + spot * 0.45));
@@ -1575,11 +1570,7 @@ vec4 evalCover(
     }
   }
 
-  float coverage = texelFetch(
-    u_atlas,
-    ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
-    0
-  ).a;
+  float coverage = sampleAtlas(idx, inCell);
 
   vec3 ink = clamp(c / max(expHigh, 0.25), 0.0, 1.0);
   ink = applySat(ink);
@@ -1794,11 +1785,7 @@ void main() {
       float steps = float(max(1, u_glyphCount - 1));
       float gRand = hash12(gCell * 1.7 + stutterStep * 1.31 + u_transSeed);
       int idx = clamp(1 + int(floor(gRand * steps)), 0, max(0, u_glyphCount - 1));
-      float coverage = texelFetch(
-        u_atlas,
-        ivec2(idx * u_cell.x + inCell.x, u_cell.y - 1 - inCell.y),
-        0
-      ).a;
+      float coverage = sampleAtlas(idx, inCell);
 
       float envAlpha = u_hasImage == 0
         ? u_prevAlpha * (1.0 - smoothstep(0.65, 1.0, s))
