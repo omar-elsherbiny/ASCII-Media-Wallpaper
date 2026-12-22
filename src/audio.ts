@@ -41,7 +41,6 @@ const BAR_RANGES: Array<[number, number]> = Array.from({ length: EQ_BAR_COUNT },
 });
 
 const GAIN_FLOOR = 0.025;
-const SILENCE_FLOOR = 0.0006;
 
 export function createAudioAnalyzer(): AudioAnalyzer {
   let rawBass = 0;
@@ -111,13 +110,12 @@ export function createAudioAnalyzer(): AudioAnalyzer {
     }
 
     const rawPeak = Math.max(rawBass, rawMid, rawTreble);
-    const quietGate = rawPeak < SILENCE_FLOOR ? 0 : 1;
     // Exponential decay toward low GAIN_FLOOR keeps quiet music lively while loud music stays bounded.
     gainPeak = Math.max(GAIN_FLOOR, gainPeak * Math.exp(-dt * 1.4), rawPeak);
 
-    const nBass = clamp01((rawBass * quietGate) / gainPeak);
-    const nMid = clamp01((rawMid * quietGate) / gainPeak);
-    const nTreble = clamp01((rawTreble * quietGate) / gainPeak);
+    const nBass = clamp01(rawBass / gainPeak);
+    const nMid = clamp01(rawMid / gainPeak);
+    const nTreble = clamp01(rawTreble / gainPeak);
 
     const attackK = 1 - Math.exp(-dt * 26);
     const releaseK = 1 - Math.exp(-dt * 7.5);
@@ -137,7 +135,7 @@ export function createAudioAnalyzer(): AudioAnalyzer {
 
     let maxBar = 0;
     for (let b = 0; b < EQ_BAR_COUNT; b++) {
-      const target = clamp01((rawBars[b] * quietGate) / gainPeak);
+      const target = clamp01(rawBars[b] / gainPeak);
       bars[b] = smoothEnv(bars[b], target, attackK, releaseK);
       if (bars[b] < 0.004) bars[b] = 0;
       if (bars[b] > maxBar) maxBar = bars[b];

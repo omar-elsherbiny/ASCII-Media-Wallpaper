@@ -20,7 +20,6 @@
     return [start, Math.max(start, next - 1)];
   });
   var GAIN_FLOOR = 0.025;
-  var SILENCE_FLOOR = 6e-4;
   function createAudioAnalyzer() {
     let rawBass = 0;
     let rawMid = 0;
@@ -77,11 +76,10 @@
         rawBars.fill(0);
       }
       const rawPeak = Math.max(rawBass, rawMid, rawTreble);
-      const quietGate = rawPeak < SILENCE_FLOOR ? 0 : 1;
       gainPeak = Math.max(GAIN_FLOOR, gainPeak * Math.exp(-dt * 1.4), rawPeak);
-      const nBass = clamp01(rawBass * quietGate / gainPeak);
-      const nMid = clamp01(rawMid * quietGate / gainPeak);
-      const nTreble = clamp01(rawTreble * quietGate / gainPeak);
+      const nBass = clamp01(rawBass / gainPeak);
+      const nMid = clamp01(rawMid / gainPeak);
+      const nTreble = clamp01(rawTreble / gainPeak);
       const attackK = 1 - Math.exp(-dt * 26);
       const releaseK = 1 - Math.exp(-dt * 7.5);
       const slowK = 1 - Math.exp(-dt * 2.2);
@@ -96,7 +94,7 @@
       treblePeak = smoothEnv(treblePeak, rawTreblePeak, attackK, 1 - Math.exp(-dt * 13));
       let maxBar = 0;
       for (let b = 0; b < EQ_BAR_COUNT; b++) {
-        const target = clamp01(rawBars[b] * quietGate / gainPeak);
+        const target = clamp01(rawBars[b] / gainPeak);
         bars[b] = smoothEnv(bars[b], target, attackK, releaseK);
         if (bars[b] < 4e-3) bars[b] = 0;
         if (bars[b] > maxBar) maxBar = bars[b];
@@ -2811,7 +2809,7 @@ void main() {
         audioAnalyzer.ingest(bins);
         let hasEnergy = false;
         for (let i = 0; i < bins.length && i < 128; i++) {
-          if (Number(bins[i]) > 8e-4) {
+          if (Number(bins[i]) > 5e-3) {
             hasEnergy = true;
             break;
           }
@@ -3109,7 +3107,7 @@ void main() {
         if (activeState) {
           let hasSignal = false;
           for (let i = 0; i < bins.length && i < 128; i++) {
-            if (Number(bins[i]) > 8e-4) {
+            if (Number(bins[i]) > 5e-3) {
               hasSignal = true;
               break;
             }

@@ -223,12 +223,8 @@ function check(condition: boolean, message: string): void {
   for (let k = 0; k < 60; k++) decay = az.step(0.05);
   check(!decay.active && decay.energy === 0, 'audio decays cleanly to silence');
 
-  // Quiet background music (~0.025) auto-gains strongly while sub-floor noise stays inactive
+  // Quiet background music (~0.025) auto-gains strongly
   const azQuiet = createAudioAnalyzer();
-  const noiseFloor = new Array<number>(128).fill(0.0002);
-  azQuiet.ingest(noiseFloor);
-  check(!azQuiet.step(0.05).active, 'tiny soundcard noise floor stays inactive');
-
   const quietMusic = new Array<number>(128).fill(0);
   for (let i = 0; i <= 5; i++) {
     quietMusic[i] = 0.025;

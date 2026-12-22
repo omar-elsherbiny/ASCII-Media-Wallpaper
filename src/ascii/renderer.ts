@@ -1120,7 +1120,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
       audioAnalyzer.ingest(bins);
       let hasEnergy = false;
       for (let i = 0; i < bins.length && i < 128; i++) {
-        if (Number(bins[i]) > 0.0008) {
+        if (Number(bins[i]) > 0.005) {
           hasEnergy = true;
           break;
         }
