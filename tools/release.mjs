@@ -14,7 +14,7 @@ const runtimeFiles = [
   previewFile,
 ];
 
-// Preserve Steam Workshop ID across future release updates once published.
+// Preserve Steam Workshop metadata across future release updates once published.
 const existingProjectPath = path.join(outDir, 'project.json');
 let existingWorkshop = {};
 if (fs.existsSync(existingProjectPath)) {
@@ -22,6 +22,8 @@ if (fs.existsSync(existingProjectPath)) {
     const prev = JSON.parse(fs.readFileSync(existingProjectPath, 'utf8'));
     if (prev.workshopid) existingWorkshop.workshopid = prev.workshopid;
     if (prev.workshopurl) existingWorkshop.workshopurl = prev.workshopurl;
+    if (prev.version !== undefined) existingWorkshop.version = prev.version;
+    if (prev.visibility) existingWorkshop.visibility = prev.visibility;
   } catch {
     // Ignore unreadable prior manifest
   }
