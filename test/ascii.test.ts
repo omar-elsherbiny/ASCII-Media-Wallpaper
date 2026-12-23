@@ -18,7 +18,7 @@ import {
 } from '../src/ascii/math';
 import { RAMP_CANDIDATES, RAMP_LEVELS, TRANSITION_DURATIONS_MS } from '../src/ascii/config';
 import type { AsciiRampStyle, TransitionStyle } from '../src/ascii/config';
-import { createAudioAnalyzer, EQ_BAR_COUNT } from '../src/audio';
+import { createAudioAnalyzer, EQ_BAR_COUNT, resolveAudioSignals } from '../src/audio';
 import { createMouseTracker } from '../src/mouse';
 import {
   clearTrackState,
@@ -266,6 +266,82 @@ function check(condition: boolean, message: string): void {
     quietFrame = azQuiet.step(0.05);
   }
   check(quietFrame.active && quietFrame.bass > 0.75, 'quiet low-volume music still drives high bass sensitivity');
+
+  // Spectral flux + Punchy Transients: sustained pink-tilted wall settles to 40% floor, EQ stays lively
+  const azFlux = createAudioAnalyzer();
+  const wallBins = new Array<number>(128).fill(0);
+  for (let i = 0; i <= 5; i++) {
+    wallBins[i] = 0.9;
+    wallBins[i + 64] = 0.9;
+  }
+  for (let i = 6; i <= 22; i++) {
+    wallBins[i] = 0.5;
+    wallBins[i + 64] = 0.5;
+  }
+  for (let i = 23; i <= 52; i++) {
+    wallBins[i] = 0.3;
+    wallBins[i + 64] = 0.3;
+  }
+  let wallFrame = azFlux.step(0.05);
+  for (let k = 0; k < 45; k++) {
+    azFlux.ingest(wallBins);
+    wallFrame = azFlux.step(0.05);
+  }
+  const wallLegacy = resolveAudioSignals(wallFrame, false);
+  const wallPunchy = resolveAudioSignals(wallFrame, true);
+  check(wallLegacy.bass > 0.9, 'sustained wall keeps legacy level near max');
+  check(
+    wallFrame.fluxBass < 0.05 && wallPunchy.bass < 0.45 && wallPunchy.bass > 0.35,
+    'sustained wall settles punchy shader bass near 40% floor'
+  );
+  check(wallPunchy.miniEq[0] >= 0.7, 'punchy mode keeps 4-bar equalizer active on held tones');
+
+  // Kick over sustained bass bed spikes fluxBass and beat cleanly
+  const kickBins = new Array<number>(128).fill(0.45);
+  const azKick = createAudioAnalyzer();
+  for (let k = 0; k < 40; k++) {
+    azKick.ingest(kickBins);
+    azKick.step(0.05);
+  }
+  for (let i = 0; i <= 5; i++) {
+    kickBins[i] = 1.4;
+    kickBins[i + 64] = 1.4;
+  }
+  let kickFrame = azKick.step(0.05);
+  for (let k = 0; k < 3; k++) {
+    azKick.ingest(kickBins);
+    kickFrame = azKick.step(0.05);
+  }
+  const kickPunchy = resolveAudioSignals(kickFrame, true);
+  check(kickFrame.fluxBass > 0.25 && kickPunchy.bass > 0.55 && kickPunchy.beat > 0.25, 'kick spike drives fluxBass and punchy beat');
+
+  // Constant-loudness mid melody shift (move active energy from lower mid bins to upper mid bins)
+  const azShift = createAudioAnalyzer();
+  const makeMidBins = (activeStart: number, activeCount: number): number[] => {
+    const arr = new Array<number>(128).fill(0.05);
+    for (let i = activeStart; i < activeStart + activeCount; i++) {
+      arr[i] = 0.85;
+      arr[i + 64] = 0.85;
+    }
+    return arr;
+  };
+  const chordA = makeMidBins(6, 4);
+  const chordB = makeMidBins(14, 4);
+  for (let k = 0; k < 40; k++) {
+    azShift.ingest(chordA);
+    azShift.step(0.05);
+  }
+  let shiftFrame = azShift.step(0.05);
+  for (let k = 0; k < 3; k++) {
+    azShift.ingest(chordB);
+    shiftFrame = azShift.step(0.05);
+  }
+  const shiftLegacy = resolveAudioSignals(shiftFrame, false);
+  const shiftPunchy = resolveAudioSignals(shiftFrame, true);
+  check(
+    shiftFrame.fluxMid > 0.25 && shiftPunchy.mid > shiftLegacy.mid * 0.65,
+    'constant-loudness chord shift triggers per-bin fluxMid transient'
+  );
 }
 
 // createMouseTracker

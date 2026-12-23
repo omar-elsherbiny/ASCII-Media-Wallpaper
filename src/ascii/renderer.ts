@@ -1,4 +1,9 @@
-import { AudioFrame, createAudioAnalyzer } from '../audio';
+import {
+  AudioFrame,
+  createAudioAnalyzer,
+  ResolvedAudioSignals,
+  resolveAudioSignals,
+} from '../audio';
 import { bindMouseListeners, createMouseTracker, MouseFrame } from '../mouse';
 import { buildAtlas, GlyphAtlas } from './atlas';
 import {
@@ -395,6 +400,10 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
   const audioAnalyzer = createAudioAnalyzer();
   const mouseTracker = createMouseTracker();
   let audioFrame: AudioFrame = audioAnalyzer.step(0.016);
+  let resolvedAudio: ResolvedAudioSignals = resolveAudioSignals(
+    audioFrame,
+    settings.audioTransients
+  );
   let mouseFrame: MouseFrame = mouseTracker.step(performance.now(), 0.016);
   let audioWakePending = false;
   let mouseWakePending = false;
@@ -608,12 +617,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
         promptCursorOn: cursorOn,
         clockText: formatClock(new Date(), settings.clockFormat),
         showAlbumTitle: settings.showAlbumTitle,
-        miniEq: [
-          audioFrame.bass,
-          audioFrame.mid,
-          Math.min(1, 0.5 * (audioFrame.mid + audioFrame.treble)),
-          audioFrame.treble,
-        ],
+        miniEq: resolvedAudio.miniEq,
       }
     );
     if (repainted || hudTexDirty) {
@@ -721,10 +725,10 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
 
     const effAudio = settings.audioReactivity;
     const effMouse = settings.mouseSpotlight ? mouseFrame.active * 0.75 : 0;
-    gl.uniform1f(u.u_audioBass, audioFrame.bass);
-    gl.uniform1f(u.u_audioMid, audioFrame.mid);
-    gl.uniform1f(u.u_audioTreble, audioFrame.treble);
-    gl.uniform1f(u.u_audioBeat, audioFrame.beat);
+    gl.uniform1f(u.u_audioBass, resolvedAudio.bass);
+    gl.uniform1f(u.u_audioMid, resolvedAudio.mid);
+    gl.uniform1f(u.u_audioTreble, resolvedAudio.treble);
+    gl.uniform1f(u.u_audioBeat, resolvedAudio.beat);
     gl.uniform1f(u.u_audioStrength, effAudio);
     gl.uniform1f(u.u_audioTime, audioTimeSec);
     gl.uniform2f(u.u_mousePx, mouseFrame.x * w, (1 - mouseFrame.y) * h);
@@ -791,9 +795,9 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     gl.uniform1f(u.u_fisheye, settings.fisheye);
     gl.uniform1f(u.u_vhs, settings.vhs);
     gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
-    gl.uniform1f(u.u_audioBass, audioFrame.bass);
-    gl.uniform1f(u.u_audioEnergy, audioFrame.energy);
-    gl.uniform1f(u.u_audioBeat, audioFrame.beat);
+    gl.uniform1f(u.u_audioBass, resolvedAudio.bass);
+    gl.uniform1f(u.u_audioEnergy, resolvedAudio.energy);
+    gl.uniform1f(u.u_audioBeat, resolvedAudio.beat);
     gl.uniform1f(u.u_audioStrength, settings.audioReactivity);
     const spotScale = settings.mouseSpotlight ? mouseFrame.active * 0.75 : 0;
     gl.uniform2f(
@@ -849,6 +853,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     const prevAudioActive = audioFrame.active;
     const prevMouseActive = mouseFrame.active > 0;
     audioFrame = audioAnalyzer.step(dtSec);
+    resolvedAudio = resolveAudioSignals(audioFrame, settings.audioTransients);
     mouseFrame = mouseTracker.step(now, dtSec);
     if (audioFrame.active) audioWakePending = false;
     if (mouseFrame.active > 0) mouseWakePending = false;
@@ -873,7 +878,7 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
     }
     if (!activeImg || (!forceIdle() && transActive && (transKind === 1 || transKind === 2))) {
       if (settings.idleMode === 'torus' || settings.idleMode === 'scope' || settings.idleMode === 'static') {
-        const speedBoost = 1 + (liveAudio ? audioFrame.energy * 1.15 * settings.audioReactivity : 0);
+        const speedBoost = 1 + (liveAudio ? resolvedAudio.energy * 1.15 * settings.audioReactivity : 0);
         idleTimeSec = (idleTimeSec + dtSec * speedBoost) % 3600;
         sceneDirty = true;
       }
@@ -1170,12 +1175,14 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
         (patch.showCaptionEq !== undefined && patch.showCaptionEq !== settings.showCaptionEq) ||
         (patch.ambientWash !== undefined && patch.ambientWash !== settings.ambientWash) ||
         (patch.audioReactivity !== undefined && patch.audioReactivity !== settings.audioReactivity) ||
+        (patch.audioTransients !== undefined && patch.audioTransients !== settings.audioTransients) ||
         (patch.mouseSpotlight !== undefined && patch.mouseSpotlight !== settings.mouseSpotlight) ||
         (patch.showAlbumTitle !== undefined && patch.showAlbumTitle !== settings.showAlbumTitle) ||
         patch.idleColor !== undefined;
       const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
 
       Object.assign(settings, patch);
+      resolvedAudio = resolveAudioSignals(audioFrame, settings.audioTransients);
       if (settings.transitionStyle === 'none') {
         transActive = false;
         hasPrev = false;

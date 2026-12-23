@@ -9,8 +9,20 @@ export interface AudioFrame {
   energy: number;
   beat: number;
   treblePeak: number;
+  fluxBass: number;
+  fluxMid: number;
+  fluxTreble: number;
   active: boolean;
   bars: readonly number[];
+}
+
+export interface ResolvedAudioSignals {
+  bass: number;
+  mid: number;
+  treble: number;
+  energy: number;
+  beat: number;
+  miniEq: readonly [number, number, number, number];
 }
 
 export interface AudioAnalyzer {
@@ -56,6 +68,10 @@ export function createAudioAnalyzer(): AudioAnalyzer {
   let slowTreble = 0;
   let beat = 0;
   let treblePeak = 0;
+  let fluxBass = 0;
+  let fluxMid = 0;
+  let fluxTreble = 0;
+  const slowMono = new Float32Array(64);
   const bars = new Array<number>(EQ_BAR_COUNT).fill(0);
   let ageSinceIngest = 99;
 
@@ -107,6 +123,7 @@ export function createAudioAnalyzer(): AudioAnalyzer {
       rawMid = 0;
       rawTreble = 0;
       rawBars.fill(0);
+      mono.fill(0);
     }
 
     const rawPeak = Math.max(rawBass, rawMid, rawTreble);
@@ -120,6 +137,10 @@ export function createAudioAnalyzer(): AudioAnalyzer {
     const attackK = 1 - Math.exp(-dt * 26);
     const releaseK = 1 - Math.exp(-dt * 7.5);
     const slowK = 1 - Math.exp(-dt * 2.2);
+    const riseK = slowK;
+    const fallK = 1 - Math.exp(-dt * 3.8);
+    const attackFluxK = 1 - Math.exp(-dt * 32);
+    const releaseFluxK = 1 - Math.exp(-dt * 11.5);
 
     bass = smoothEnv(bass, nBass, attackK, releaseK);
     mid = smoothEnv(mid, nMid, attackK, releaseK);
@@ -128,10 +149,29 @@ export function createAudioAnalyzer(): AudioAnalyzer {
     slowBass += (bass - slowBass) * slowK;
     slowTreble += (treble - slowTreble) * slowK;
 
+    let sumFluxBass = 0;
+    let sumFluxMid = 0;
+    let sumFluxTreble = 0;
+    for (let i = 0; i <= 52; i++) {
+      const nBin = clamp01(mono[i] / gainPeak);
+      const pos = Math.max(0, nBin - slowMono[i]);
+      slowMono[i] += (nBin - slowMono[i]) * (nBin > slowMono[i] ? riseK : fallK);
+      if (i <= 5) sumFluxBass += pos;
+      else if (i <= 22) sumFluxMid += pos;
+      else sumFluxTreble += pos;
+    }
+
     const rawBeat = clamp01((bass - slowBass) * 3.4);
     const rawTreblePeak = clamp01((treble - slowTreble) * 3.6);
     beat = smoothEnv(beat, rawBeat, attackK, 1 - Math.exp(-dt * 11));
     treblePeak = smoothEnv(treblePeak, rawTreblePeak, attackK, 1 - Math.exp(-dt * 13));
+
+    const rawFluxBass = clamp01((sumFluxBass / 6) * 3.2);
+    const rawFluxMid = clamp01((sumFluxMid / 17) * 1.15 * 3.6);
+    const rawFluxTreble = clamp01((sumFluxTreble / 30) * 1.45 * 4.2);
+    fluxBass = smoothEnv(fluxBass, rawFluxBass, attackFluxK, releaseFluxK);
+    fluxMid = smoothEnv(fluxMid, rawFluxMid, attackFluxK, releaseFluxK);
+    fluxTreble = smoothEnv(fluxTreble, rawFluxTreble, attackFluxK, releaseFluxK);
 
     let maxBar = 0;
     for (let b = 0; b < EQ_BAR_COUNT; b++) {
@@ -146,14 +186,62 @@ export function createAudioAnalyzer(): AudioAnalyzer {
     if (treble < 0.004) treble = 0;
     if (beat < 0.004) beat = 0;
     if (treblePeak < 0.004) treblePeak = 0;
+    if (fluxBass < 0.004) fluxBass = 0;
+    if (fluxMid < 0.004) fluxMid = 0;
+    if (fluxTreble < 0.004) fluxTreble = 0;
 
     const energy = clamp01(bass * 0.45 + mid * 0.35 + treble * 0.2);
     const active = energy > 0.012 || maxBar > 0.015;
 
-    return { bass, mid, treble, energy, beat, treblePeak, active, bars };
+    return { bass, mid, treble, energy, beat, treblePeak, fluxBass, fluxMid, fluxTreble, active, bars };
   }
 
   return { ingest, step };
+}
+
+/**
+ * Resolve final reactivity curves for shaders and caption EQ.
+ * When punchyTransients is enabled, shaders blend a 40% level floor with per-bin spectral flux,
+ * while the 4-bar equalizer stays mostly level-based with a lighter flux kick.
+ */
+export function resolveAudioSignals(
+  frame: AudioFrame,
+  punchyTransients: boolean
+): ResolvedAudioSignals {
+  if (!punchyTransients) {
+    return {
+      bass: frame.bass,
+      mid: frame.mid,
+      treble: frame.treble,
+      energy: frame.energy,
+      beat: frame.beat,
+      miniEq: [
+        frame.bass,
+        frame.mid,
+        Math.min(1, 0.5 * (frame.mid + frame.treble)),
+        frame.treble,
+      ],
+    };
+  }
+
+  const bass = clamp01(0.4 * frame.bass + 0.78 * frame.fluxBass);
+  const mid = clamp01(0.4 * frame.mid + 0.78 * frame.fluxMid);
+  const treble = clamp01(0.4 * frame.treble + 0.78 * frame.fluxTreble);
+  const energy = clamp01(bass * 0.45 + mid * 0.35 + treble * 0.2);
+  const beat = Math.max(frame.beat, frame.fluxBass);
+
+  const eqBass = clamp01(0.75 * frame.bass + 0.35 * frame.fluxBass);
+  const eqMid = clamp01(0.75 * frame.mid + 0.35 * frame.fluxMid);
+  const eqTreble = clamp01(0.75 * frame.treble + 0.35 * frame.fluxTreble);
+
+  return {
+    bass,
+    mid,
+    treble,
+    energy,
+    beat,
+    miniEq: [eqBass, eqMid, Math.min(1, 0.5 * (eqMid + eqTreble)), eqTreble],
+  };
 }
 
 export function registerAudioListener(onSamples: (bins: ArrayLike<number>) => void): void {

@@ -33,6 +33,10 @@
     let slowTreble = 0;
     let beat = 0;
     let treblePeak = 0;
+    let fluxBass = 0;
+    let fluxMid = 0;
+    let fluxTreble = 0;
+    const slowMono = new Float32Array(64);
     const bars = new Array(EQ_BAR_COUNT).fill(0);
     let ageSinceIngest = 99;
     const mono = new Float32Array(64);
@@ -74,6 +78,7 @@
         rawMid = 0;
         rawTreble = 0;
         rawBars.fill(0);
+        mono.fill(0);
       }
       const rawPeak = Math.max(rawBass, rawMid, rawTreble);
       gainPeak = Math.max(GAIN_FLOOR, gainPeak * Math.exp(-dt * 1.4), rawPeak);
@@ -83,15 +88,36 @@
       const attackK = 1 - Math.exp(-dt * 26);
       const releaseK = 1 - Math.exp(-dt * 7.5);
       const slowK = 1 - Math.exp(-dt * 2.2);
+      const riseK = slowK;
+      const fallK = 1 - Math.exp(-dt * 3.8);
+      const attackFluxK = 1 - Math.exp(-dt * 32);
+      const releaseFluxK = 1 - Math.exp(-dt * 11.5);
       bass = smoothEnv(bass, nBass, attackK, releaseK);
       mid = smoothEnv(mid, nMid, attackK, releaseK);
       treble = smoothEnv(treble, nTreble, attackK, releaseK);
       slowBass += (bass - slowBass) * slowK;
       slowTreble += (treble - slowTreble) * slowK;
+      let sumFluxBass = 0;
+      let sumFluxMid = 0;
+      let sumFluxTreble = 0;
+      for (let i = 0; i <= 52; i++) {
+        const nBin = clamp01(mono[i] / gainPeak);
+        const pos = Math.max(0, nBin - slowMono[i]);
+        slowMono[i] += (nBin - slowMono[i]) * (nBin > slowMono[i] ? riseK : fallK);
+        if (i <= 5) sumFluxBass += pos;
+        else if (i <= 22) sumFluxMid += pos;
+        else sumFluxTreble += pos;
+      }
       const rawBeat = clamp01((bass - slowBass) * 3.4);
       const rawTreblePeak = clamp01((treble - slowTreble) * 3.6);
       beat = smoothEnv(beat, rawBeat, attackK, 1 - Math.exp(-dt * 11));
       treblePeak = smoothEnv(treblePeak, rawTreblePeak, attackK, 1 - Math.exp(-dt * 13));
+      const rawFluxBass = clamp01(sumFluxBass / 6 * 3.2);
+      const rawFluxMid = clamp01(sumFluxMid / 17 * 1.15 * 3.6);
+      const rawFluxTreble = clamp01(sumFluxTreble / 30 * 1.45 * 4.2);
+      fluxBass = smoothEnv(fluxBass, rawFluxBass, attackFluxK, releaseFluxK);
+      fluxMid = smoothEnv(fluxMid, rawFluxMid, attackFluxK, releaseFluxK);
+      fluxTreble = smoothEnv(fluxTreble, rawFluxTreble, attackFluxK, releaseFluxK);
       let maxBar = 0;
       for (let b = 0; b < EQ_BAR_COUNT; b++) {
         const target = clamp01(rawBars[b] / gainPeak);
@@ -104,11 +130,47 @@
       if (treble < 4e-3) treble = 0;
       if (beat < 4e-3) beat = 0;
       if (treblePeak < 4e-3) treblePeak = 0;
+      if (fluxBass < 4e-3) fluxBass = 0;
+      if (fluxMid < 4e-3) fluxMid = 0;
+      if (fluxTreble < 4e-3) fluxTreble = 0;
       const energy = clamp01(bass * 0.45 + mid * 0.35 + treble * 0.2);
       const active = energy > 0.012 || maxBar > 0.015;
-      return { bass, mid, treble, energy, beat, treblePeak, active, bars };
+      return { bass, mid, treble, energy, beat, treblePeak, fluxBass, fluxMid, fluxTreble, active, bars };
     }
     return { ingest, step };
+  }
+  function resolveAudioSignals(frame, punchyTransients) {
+    if (!punchyTransients) {
+      return {
+        bass: frame.bass,
+        mid: frame.mid,
+        treble: frame.treble,
+        energy: frame.energy,
+        beat: frame.beat,
+        miniEq: [
+          frame.bass,
+          frame.mid,
+          Math.min(1, 0.5 * (frame.mid + frame.treble)),
+          frame.treble
+        ]
+      };
+    }
+    const bass = clamp01(0.4 * frame.bass + 0.78 * frame.fluxBass);
+    const mid = clamp01(0.4 * frame.mid + 0.78 * frame.fluxMid);
+    const treble = clamp01(0.4 * frame.treble + 0.78 * frame.fluxTreble);
+    const energy = clamp01(bass * 0.45 + mid * 0.35 + treble * 0.2);
+    const beat = Math.max(frame.beat, frame.fluxBass);
+    const eqBass = clamp01(0.75 * frame.bass + 0.35 * frame.fluxBass);
+    const eqMid = clamp01(0.75 * frame.mid + 0.35 * frame.fluxMid);
+    const eqTreble = clamp01(0.75 * frame.treble + 0.35 * frame.fluxTreble);
+    return {
+      bass,
+      mid,
+      treble,
+      energy,
+      beat,
+      miniEq: [eqBass, eqMid, Math.min(1, 0.5 * (eqMid + eqTreble)), eqTreble]
+    };
   }
   function registerAudioListener(onSamples) {
     window.wallpaperRegisterAudioListener?.((audioArray) => {
@@ -435,6 +497,7 @@
     fisheye: 0.22,
     vhs: 0.35,
     audioReactivity: 1,
+    audioTransients: true,
     mouseSpotlight: true,
     showAlbumTitle: false,
     idleColor: [0.42, 0.72, 1]
@@ -2394,6 +2457,10 @@ void main() {
     const audioAnalyzer = createAudioAnalyzer();
     const mouseTracker = createMouseTracker();
     let audioFrame = audioAnalyzer.step(0.016);
+    let resolvedAudio = resolveAudioSignals(
+      audioFrame,
+      settings.audioTransients
+    );
     let mouseFrame = mouseTracker.step(performance.now(), 0.016);
     let audioWakePending = false;
     let mouseWakePending = false;
@@ -2567,12 +2634,7 @@ void main() {
           promptCursorOn: cursorOn,
           clockText: formatClock(/* @__PURE__ */ new Date(), settings.clockFormat),
           showAlbumTitle: settings.showAlbumTitle,
-          miniEq: [
-            audioFrame.bass,
-            audioFrame.mid,
-            Math.min(1, 0.5 * (audioFrame.mid + audioFrame.treble)),
-            audioFrame.treble
-          ]
+          miniEq: resolvedAudio.miniEq
         }
       );
       if (repainted || hudTexDirty) {
@@ -2662,10 +2724,10 @@ void main() {
       gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
       const effAudio = settings.audioReactivity;
       const effMouse = settings.mouseSpotlight ? mouseFrame.active * 0.75 : 0;
-      gl.uniform1f(u.u_audioBass, audioFrame.bass);
-      gl.uniform1f(u.u_audioMid, audioFrame.mid);
-      gl.uniform1f(u.u_audioTreble, audioFrame.treble);
-      gl.uniform1f(u.u_audioBeat, audioFrame.beat);
+      gl.uniform1f(u.u_audioBass, resolvedAudio.bass);
+      gl.uniform1f(u.u_audioMid, resolvedAudio.mid);
+      gl.uniform1f(u.u_audioTreble, resolvedAudio.treble);
+      gl.uniform1f(u.u_audioBeat, resolvedAudio.beat);
       gl.uniform1f(u.u_audioStrength, effAudio);
       gl.uniform1f(u.u_audioTime, audioTimeSec);
       gl.uniform2f(u.u_mousePx, mouseFrame.x * w, (1 - mouseFrame.y) * h);
@@ -2720,9 +2782,9 @@ void main() {
       gl.uniform1f(u.u_fisheye, settings.fisheye);
       gl.uniform1f(u.u_vhs, settings.vhs);
       gl.uniform3f(u.u_bg, ...BACKGROUND_RGB);
-      gl.uniform1f(u.u_audioBass, audioFrame.bass);
-      gl.uniform1f(u.u_audioEnergy, audioFrame.energy);
-      gl.uniform1f(u.u_audioBeat, audioFrame.beat);
+      gl.uniform1f(u.u_audioBass, resolvedAudio.bass);
+      gl.uniform1f(u.u_audioEnergy, resolvedAudio.energy);
+      gl.uniform1f(u.u_audioBeat, resolvedAudio.beat);
       gl.uniform1f(u.u_audioStrength, settings.audioReactivity);
       const spotScale = settings.mouseSpotlight ? mouseFrame.active * 0.75 : 0;
       gl.uniform2f(
@@ -2767,6 +2829,7 @@ void main() {
       const prevAudioActive = audioFrame.active;
       const prevMouseActive = mouseFrame.active > 0;
       audioFrame = audioAnalyzer.step(dtSec);
+      resolvedAudio = resolveAudioSignals(audioFrame, settings.audioTransients);
       mouseFrame = mouseTracker.step(now, dtSec);
       if (audioFrame.active) audioWakePending = false;
       if (mouseFrame.active > 0) mouseWakePending = false;
@@ -2784,7 +2847,7 @@ void main() {
       }
       if (!activeImg || !forceIdle() && transActive && (transKind === 1 || transKind === 2)) {
         if (settings.idleMode === "torus" || settings.idleMode === "scope" || settings.idleMode === "static") {
-          const speedBoost = 1 + (liveAudio ? audioFrame.energy * 1.15 * settings.audioReactivity : 0);
+          const speedBoost = 1 + (liveAudio ? resolvedAudio.energy * 1.15 * settings.audioReactivity : 0);
           idleTimeSec = (idleTimeSec + dtSec * speedBoost) % 3600;
           sceneDirty = true;
         }
@@ -3031,9 +3094,10 @@ void main() {
         scheduleDraw();
       },
       updateSettings(patch) {
-        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.alwaysShowIdle !== void 0 && patch.alwaysShowIdle !== settings.alwaysShowIdle || patch.clockFormat !== void 0 && patch.clockFormat !== settings.clockFormat || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.showCaptionSwatches !== void 0 && patch.showCaptionSwatches !== settings.showCaptionSwatches || patch.showCaptionEq !== void 0 && patch.showCaptionEq !== settings.showCaptionEq || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight || patch.showAlbumTitle !== void 0 && patch.showAlbumTitle !== settings.showAlbumTitle || patch.idleColor !== void 0;
+        const sceneChanged = patch.cellSize !== void 0 && patch.cellSize !== settings.cellSize || patch.saturation !== void 0 && patch.saturation !== settings.saturation || patch.rampStyle !== void 0 && patch.rampStyle !== settings.rampStyle || patch.idleMode !== void 0 && patch.idleMode !== settings.idleMode || patch.alwaysShowIdle !== void 0 && patch.alwaysShowIdle !== settings.alwaysShowIdle || patch.clockFormat !== void 0 && patch.clockFormat !== settings.clockFormat || patch.captionStyle !== void 0 && patch.captionStyle !== settings.captionStyle || patch.showCaptionSwatches !== void 0 && patch.showCaptionSwatches !== settings.showCaptionSwatches || patch.showCaptionEq !== void 0 && patch.showCaptionEq !== settings.showCaptionEq || patch.ambientWash !== void 0 && patch.ambientWash !== settings.ambientWash || patch.audioReactivity !== void 0 && patch.audioReactivity !== settings.audioReactivity || patch.audioTransients !== void 0 && patch.audioTransients !== settings.audioTransients || patch.mouseSpotlight !== void 0 && patch.mouseSpotlight !== settings.mouseSpotlight || patch.showAlbumTitle !== void 0 && patch.showAlbumTitle !== settings.showAlbumTitle || patch.idleColor !== void 0;
         const bloomTurnedOn = settings.bloom === 0 && (patch.bloom ?? 0) > 0;
         Object.assign(settings, patch);
+        resolvedAudio = resolveAudioSignals(audioFrame, settings.audioTransients);
         if (settings.transitionStyle === "none") {
           transActive = false;
           hasPrev = false;
@@ -3129,6 +3193,7 @@ void main() {
     "showCaptionSwatches",
     "showCaptionEq",
     "showAlbumTitle",
+    "audioTransients",
     "mouseSpotlight"
   ];
   function bindAsciiControls(renderer) {

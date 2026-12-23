@@ -51,6 +51,8 @@ export interface AsciiSettings {
   vhs: number;
   /** Audio reactivity strength (0 = off, 0.75 = default, up to 1.5). */
   audioReactivity: number;
+  /** Blend sustained level floor with per-bin spectral flux transients. */
+  audioTransients: boolean;
   /** Soft Phosphor Spotlight halo under moving desktop cursor. */
   mouseSpotlight: boolean;
   /** Append bracketed [Album] tag in caption when non-empty and distinct from title. */
@@ -75,6 +77,7 @@ export const DEFAULT_ASCII_SETTINGS: AsciiSettings = {
   fisheye: 0.22,
   vhs: 0.35,
   audioReactivity: 1.0,
+  audioTransients: true,
   mouseSpotlight: true,
   showAlbumTitle: false,
   idleColor: [0.42, 0.72, 1.0],

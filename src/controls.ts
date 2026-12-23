@@ -42,6 +42,7 @@ const BOOL_TOGGLES = [
   'showCaptionSwatches',
   'showCaptionEq',
   'showAlbumTitle',
+  'audioTransients',
   'mouseSpotlight',
 ] as const;
 
