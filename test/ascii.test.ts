@@ -127,11 +127,30 @@ function check(condition: boolean, message: string): void {
   const nanBar = formatTextProgressBar(Number.NaN, 12);
   check(nanBar.filled === '' && nanBar.empty.length === 12, 'NaN ratio renders empty bar');
 
-  const expectedRamps: AsciiRampStyle[] = ['code', 'classic', 'minimal', 'blocks', 'katakana', 'binary'];
+  const expectedRamps: AsciiRampStyle[] = [
+    'code',
+    'classic',
+    'detailed',
+    'minimal',
+    'blocks',
+    'katakana',
+    'binary',
+  ];
   for (const style of expectedRamps) {
     const unique = new Set(RAMP_CANDIDATES[style]);
     check(unique.has(' '), `${style} ramp includes space for empty dark cells`);
     check(unique.size >= RAMP_LEVELS[style], `${style} has enough unique glyphs for its level count`);
+  }
+  check(
+    new Set(RAMP_CANDIDATES.classic).size === 41 && RAMP_LEVELS.classic === 41,
+    'classic keeps all 41 smooth-letter glyphs'
+  );
+  check(
+    new Set(RAMP_CANDIDATES.detailed).size === 70 && RAMP_LEVELS.detailed === 70,
+    'detailed keeps all 70 Paul Bourke glyphs'
+  );
+  for (const edgeCh of ['-', '|', '/', '\\']) {
+    check(RAMP_CANDIDATES.detailed.includes(edgeCh), `detailed ramp includes Sobel glyph ${edgeCh}`);
   }
 }
 

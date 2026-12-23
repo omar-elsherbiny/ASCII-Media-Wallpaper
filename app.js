@@ -452,7 +452,8 @@
   var BACKGROUND_RGB = [4 / 255, 4 / 255, 6 / 255];
   var RAMP_CANDIDATES = {
     code: " .'`^,:;i!~+_-?1tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
-    classic: " .,:;i1tfLCG08@",
+    classic: " .:-il+rxuvczXYUJCLQ0OZmwqpdbkhao#MW&8%B@",
+    detailed: " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
     minimal: " .:-=+*#%@",
     blocks: " \u2591\u2592\u2593\u2588",
     katakana: " .\xB7:\uFF66\uFF71\uFF73\uFF74\uFF75\uFF76\uFF77\uFF79\uFF7A\uFF7B\uFF7C\uFF7D\uFF7E\uFF7F\uFF80\uFF82\uFF83\uFF85\uFF86\uFF87\uFF88\uFF8A\uFF8B\uFF8E\uFF8F\uFF90\uFF91\uFF92\uFF93\uFF94\uFF95\uFF97\uFF98\uFF9C",
@@ -460,7 +461,8 @@
   };
   var RAMP_LEVELS = {
     code: 20,
-    classic: 15,
+    classic: 41,
+    detailed: 70,
     minimal: 10,
     blocks: 5,
     katakana: 16,
@@ -729,13 +731,21 @@
       paint(glyph.ch);
       actx.drawImage(scratch, i * cellW, 0);
     });
+    const rampStr = ramp.map((g) => g.ch).join("");
+    const edgeIndices = rampStyle === "detailed" ? [
+      rampStr.indexOf("-"),
+      rampStr.indexOf("|"),
+      rampStr.indexOf("/"),
+      rampStr.indexOf("\\")
+    ] : [-1, -1, -1, -1];
     return {
       canvas,
       glyphCount: ramp.length,
       cellW,
       cellH,
       rampStyle,
-      ramp: ramp.map((g) => g.ch).join("")
+      ramp: rampStr,
+      edgeIndices
     };
   }
 
@@ -1213,6 +1223,7 @@ uniform float u_prevExpHigh;
 
 uniform ivec2 u_cell;           // cell size in physical pixels
 uniform int u_glyphCount;
+uniform ivec4 u_edgeIndices;    // atlas indices for Sobel [-, |, /, ], or -1 when off
 uniform float u_contrast;
 uniform float u_blackFloor;
 uniform float u_sharpen;
@@ -1670,12 +1681,11 @@ vec4 evalCover(
 
   float lod = max(0.0, log2(max(imgSize.x / grid.x, imgSize.y / grid.y)) - 0.5);
   vec3 c = sampleCell(tex, cellTop, grid, lod);
-  vec3 blur = 0.25 * (
-    sampleCell(tex, cellTop + vec2( 1.0, 0.0), grid, lod) +
-    sampleCell(tex, cellTop + vec2(-1.0, 0.0), grid, lod) +
-    sampleCell(tex, cellTop + vec2( 0.0, 1.0), grid, lod) +
-    sampleCell(tex, cellTop + vec2( 0.0,-1.0), grid, lod)
-  );
+  vec3 cR = sampleCell(tex, cellTop + vec2( 1.0, 0.0), grid, lod);
+  vec3 cL = sampleCell(tex, cellTop + vec2(-1.0, 0.0), grid, lod);
+  vec3 cD = sampleCell(tex, cellTop + vec2( 0.0, 1.0), grid, lod);
+  vec3 cU = sampleCell(tex, cellTop + vec2( 0.0,-1.0), grid, lod);
+  vec3 blur = 0.25 * (cR + cL + cD + cU);
   c = clamp(c + (c - blur) * u_sharpen, 0.0, 1.0);
 
   float l = clamp((brightness(c) - expLow) / max(0.05, expHigh - expLow), 0.0, 1.0);
@@ -1694,6 +1704,33 @@ vec4 evalCover(
   float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
   float steps = float(max(1, u_glyphCount - 1));
   int idx = clamp(int(floor(l * steps + 0.5 + (bayer - 0.5) * DITHER_STRENGTH)), 0, u_glyphCount - 1);
+
+  if (u_edgeIndices.x >= 0 && l > 0.04) {
+    float span = max(0.05, expHigh - expLow);
+    float tl = clamp((brightness(sampleCell(tex, cellTop + vec2(-1.0, -1.0), grid, lod)) - expLow) / span, 0.0, 1.0);
+    float tr = clamp((brightness(sampleCell(tex, cellTop + vec2( 1.0, -1.0), grid, lod)) - expLow) / span, 0.0, 1.0);
+    float bl = clamp((brightness(sampleCell(tex, cellTop + vec2(-1.0,  1.0), grid, lod)) - expLow) / span, 0.0, 1.0);
+    float br = clamp((brightness(sampleCell(tex, cellTop + vec2( 1.0,  1.0), grid, lod)) - expLow) / span, 0.0, 1.0);
+    float ml = clamp((brightness(cL) - expLow) / span, 0.0, 1.0);
+    float mr = clamp((brightness(cR) - expLow) / span, 0.0, 1.0);
+    float mt = clamp((brightness(cU) - expLow) / span, 0.0, 1.0);
+    float mb = clamp((brightness(cD) - expLow) / span, 0.0, 1.0);
+    float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+    float gy = (bl + 2.0 * mb + br) - (tl + 2.0 * mt + tr);
+    if (gx * gx + gy * gy > 1.32) {
+      float ax = abs(gx);
+      float ay = abs(gy);
+      if (ay > ax * 2.4142) {
+        idx = u_edgeIndices.x;
+      } else if (ax > ay * 2.4142) {
+        idx = u_edgeIndices.y;
+      } else if (gx * gy > 0.0) {
+        idx = u_edgeIndices.z;
+      } else {
+        idx = u_edgeIndices.w;
+      }
+    }
+  }
 
   float shimmerBoost = 0.0;
   if (u_audioTreble * u_audioStrength > 0.04 && l > 0.14 && u_glyphCount > 2) {
@@ -2079,6 +2116,7 @@ void main() {
     "u_prevExpHigh",
     "u_cell",
     "u_glyphCount",
+    "u_edgeIndices",
     "u_contrast",
     "u_blackFloor",
     "u_sharpen",
@@ -2593,6 +2631,13 @@ void main() {
       gl.uniform1f(u.u_prevExpHigh, prevExposure.high);
       gl.uniform2i(u.u_cell, a.cellW, a.cellH);
       gl.uniform1i(u.u_glyphCount, a.glyphCount);
+      gl.uniform4i(
+        u.u_edgeIndices,
+        a.edgeIndices[0],
+        a.edgeIndices[1],
+        a.edgeIndices[2],
+        a.edgeIndices[3]
+      );
       gl.uniform1f(u.u_contrast, TUNING.contrast);
       gl.uniform1f(u.u_blackFloor, TUNING.blackFloor);
       gl.uniform1f(u.u_sharpen, TUNING.sharpen);
@@ -3056,6 +3101,7 @@ void main() {
   var RAMP_STYLES = [
     "code",
     "classic",
+    "detailed",
     "minimal",
     "blocks",
     "katakana",

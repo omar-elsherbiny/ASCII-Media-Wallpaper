@@ -3,7 +3,14 @@ import type { Rgb01 } from './math';
 // ASCII and CRT/VHS look. User-facing settings come from Wallpaper Engine (project.json).
 // Everything in TUNING is a fixed, hand-tuned value that works across very different covers.
 
-export type AsciiRampStyle = 'code' | 'classic' | 'minimal' | 'blocks' | 'katakana' | 'binary';
+export type AsciiRampStyle =
+  | 'code'
+  | 'classic'
+  | 'detailed'
+  | 'minimal'
+  | 'blocks'
+  | 'katakana'
+  | 'binary';
 
 export type CaptionStyle = 'off' | 'percent' | 'bar';
 
@@ -88,10 +95,11 @@ export const TUNING = {
 export const BACKGROUND_RGB: readonly [number, number, number] = [4 / 255, 4 / 255, 6 / 255];
 
 // Candidate glyphs per style. The atlas measures real ink coverage and keeps evenly spaced ones.
-// Slashes and brackets are left out of 'code' because they form diagonal stripes on smooth areas.
+// Slashes and brackets are left out of 'code' and 'classic' to avoid diagonal stripes; 'detailed' pairs them with Sobel edges.
 export const RAMP_CANDIDATES: Record<AsciiRampStyle, string> = {
   code: " .'`^,:;i!~+_-?1tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
-  classic: ' .,:;i1tfLCG08@',
+  classic: ' .:-il+rxuvczXYUJCLQ0OZmwqpdbkhao#MW&8%B@',
+  detailed: " .'`^\",:;Il!i><~+_-?][}{1)(|\\/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$",
   minimal: ' .:-=+*#%@',
   blocks: ' ░▒▓█',
   katakana: ' .·:ｦｱｳｴｵｶｷｹｺｻｼｽｾｿﾀﾂﾃﾅﾆﾇﾈﾊﾋﾎﾏﾐﾑﾒﾓﾔﾕﾗﾘﾜ',
@@ -100,7 +108,8 @@ export const RAMP_CANDIDATES: Record<AsciiRampStyle, string> = {
 
 export const RAMP_LEVELS: Record<AsciiRampStyle, number> = {
   code: 20,
-  classic: 15,
+  classic: 41,
+  detailed: 70,
   minimal: 10,
   blocks: 5,
   katakana: 16,

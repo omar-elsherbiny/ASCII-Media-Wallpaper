@@ -82,7 +82,7 @@ const ASCII_UNIFORMS = [
   'u_grid', 'u_imageSize', 'u_expLow', 'u_expHigh',
   'u_prevOrigin', 'u_prevSize', 'u_hasPrev', 'u_prevAlpha',
   'u_prevGrid', 'u_prevImageSize', 'u_prevExpLow', 'u_prevExpHigh',
-  'u_cell', 'u_glyphCount', 'u_contrast', 'u_blackFloor', 'u_sharpen',
+  'u_cell', 'u_glyphCount', 'u_edgeIndices', 'u_contrast', 'u_blackFloor', 'u_sharpen',
   'u_chromaWeight', 'u_saturation',
   'u_transMode', 'u_transProgress', 'u_transKind', 'u_transSeed',
   'u_idleMode', 'u_idleTime', 'u_idleAlpha', 'u_idleCenterX', 'u_idleColor',
@@ -686,6 +686,13 @@ export function createAsciiRenderer(mount: HTMLElement): AsciiRenderer {
 
     gl.uniform2i(u.u_cell, a.cellW, a.cellH);
     gl.uniform1i(u.u_glyphCount, a.glyphCount);
+    gl.uniform4i(
+      u.u_edgeIndices,
+      a.edgeIndices[0],
+      a.edgeIndices[1],
+      a.edgeIndices[2],
+      a.edgeIndices[3]
+    );
     gl.uniform1f(u.u_contrast, TUNING.contrast);
     gl.uniform1f(u.u_blackFloor, TUNING.blackFloor);
     gl.uniform1f(u.u_sharpen, TUNING.sharpen);

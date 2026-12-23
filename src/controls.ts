@@ -12,6 +12,7 @@ import type { AsciiRenderer } from './ascii/renderer';
 const RAMP_STYLES: readonly AsciiRampStyle[] = [
   'code',
   'classic',
+  'detailed',
   'minimal',
   'blocks',
   'katakana',

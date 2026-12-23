@@ -157,6 +157,10 @@
 						"value": "classic"
 					},
 					{
+						"label": "Detailed (Edge)",
+						"value": "detailed"
+					},
+					{
 						"label": "Minimal",
 						"value": "minimal"
 					},

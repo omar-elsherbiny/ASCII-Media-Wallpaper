@@ -10,6 +10,8 @@ export interface GlyphAtlas {
   cellH: number;
   rampStyle: AsciiRampStyle;
   ramp: string;
+  /** Atlas indices for Sobel edge glyphs [-, |, /, \], or [-1, -1, -1, -1] when disabled. */
+  edgeIndices: readonly [number, number, number, number];
 }
 
 /**
@@ -58,12 +60,24 @@ export function buildAtlas(cellH: number, rampStyle: AsciiRampStyle): GlyphAtlas
     actx.drawImage(scratch, i * cellW, 0);
   });
 
+  const rampStr = ramp.map((g) => g.ch).join('');
+  const edgeIndices: readonly [number, number, number, number] =
+    rampStyle === 'detailed'
+      ? [
+          rampStr.indexOf('-'),
+          rampStr.indexOf('|'),
+          rampStr.indexOf('/'),
+          rampStr.indexOf('\\'),
+        ]
+      : [-1, -1, -1, -1];
+
   return {
     canvas,
     glyphCount: ramp.length,
     cellW,
     cellH,
     rampStyle,
-    ramp: ramp.map((g) => g.ch).join(''),
+    ramp: rampStr,
+    edgeIndices,
   };
 }

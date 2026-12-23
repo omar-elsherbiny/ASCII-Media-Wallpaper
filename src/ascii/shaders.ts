@@ -37,6 +37,7 @@ uniform float u_prevExpHigh;
 
 uniform ivec2 u_cell;           // cell size in physical pixels
 uniform int u_glyphCount;
+uniform ivec4 u_edgeIndices;    // atlas indices for Sobel [-, |, /, \], or -1 when off
 uniform float u_contrast;
 uniform float u_blackFloor;
 uniform float u_sharpen;
@@ -494,12 +495,11 @@ vec4 evalCover(
 
   float lod = max(0.0, log2(max(imgSize.x / grid.x, imgSize.y / grid.y)) - 0.5);
   vec3 c = sampleCell(tex, cellTop, grid, lod);
-  vec3 blur = 0.25 * (
-    sampleCell(tex, cellTop + vec2( 1.0, 0.0), grid, lod) +
-    sampleCell(tex, cellTop + vec2(-1.0, 0.0), grid, lod) +
-    sampleCell(tex, cellTop + vec2( 0.0, 1.0), grid, lod) +
-    sampleCell(tex, cellTop + vec2( 0.0,-1.0), grid, lod)
-  );
+  vec3 cR = sampleCell(tex, cellTop + vec2( 1.0, 0.0), grid, lod);
+  vec3 cL = sampleCell(tex, cellTop + vec2(-1.0, 0.0), grid, lod);
+  vec3 cD = sampleCell(tex, cellTop + vec2( 0.0, 1.0), grid, lod);
+  vec3 cU = sampleCell(tex, cellTop + vec2( 0.0,-1.0), grid, lod);
+  vec3 blur = 0.25 * (cR + cL + cD + cU);
   c = clamp(c + (c - blur) * u_sharpen, 0.0, 1.0);
 
   float l = clamp((brightness(c) - expLow) / max(0.05, expHigh - expLow), 0.0, 1.0);
@@ -518,6 +518,33 @@ vec4 evalCover(
   float bayer = (BAYER[(cell.y & 3) * 4 + (cell.x & 3)] + 0.5) / 16.0;
   float steps = float(max(1, u_glyphCount - 1));
   int idx = clamp(int(floor(l * steps + 0.5 + (bayer - 0.5) * DITHER_STRENGTH)), 0, u_glyphCount - 1);
+
+  if (u_edgeIndices.x >= 0 && l > 0.04) {
+    float span = max(0.05, expHigh - expLow);
+    float tl = clamp((brightness(sampleCell(tex, cellTop + vec2(-1.0, -1.0), grid, lod)) - expLow) / span, 0.0, 1.0);
+    float tr = clamp((brightness(sampleCell(tex, cellTop + vec2( 1.0, -1.0), grid, lod)) - expLow) / span, 0.0, 1.0);
+    float bl = clamp((brightness(sampleCell(tex, cellTop + vec2(-1.0,  1.0), grid, lod)) - expLow) / span, 0.0, 1.0);
+    float br = clamp((brightness(sampleCell(tex, cellTop + vec2( 1.0,  1.0), grid, lod)) - expLow) / span, 0.0, 1.0);
+    float ml = clamp((brightness(cL) - expLow) / span, 0.0, 1.0);
+    float mr = clamp((brightness(cR) - expLow) / span, 0.0, 1.0);
+    float mt = clamp((brightness(cU) - expLow) / span, 0.0, 1.0);
+    float mb = clamp((brightness(cD) - expLow) / span, 0.0, 1.0);
+    float gx = (tr + 2.0 * mr + br) - (tl + 2.0 * ml + bl);
+    float gy = (bl + 2.0 * mb + br) - (tl + 2.0 * mt + tr);
+    if (gx * gx + gy * gy > 1.32) {
+      float ax = abs(gx);
+      float ay = abs(gy);
+      if (ay > ax * 2.4142) {
+        idx = u_edgeIndices.x;
+      } else if (ax > ay * 2.4142) {
+        idx = u_edgeIndices.y;
+      } else if (gx * gy > 0.0) {
+        idx = u_edgeIndices.z;
+      } else {
+        idx = u_edgeIndices.w;
+      }
+    }
+  }
 
   float shimmerBoost = 0.0;
   if (u_audioTreble * u_audioStrength > 0.04 && l > 0.14 && u_glyphCount > 2) {
