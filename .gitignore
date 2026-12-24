@@ -1,11 +1,29 @@
+# Dependencies & build scratch
 node_modules/
 dist/
+.test-out.js
+pfp/.test-out.js
+.harness.html
+.harness-covers.js
+
+# Local AI model weights & runtime caches (too large for git)
+pfp/.cache/
+*.onnx
+
+# Python caches & virtualenvs
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Large local video recordings & Wallpaper Engine scratch folders
 *.mp4
 scene.json
 shaders/
 materials/
 models/
 scripts/
-.test-out.js
-.harness.html
-.harness-covers.js
+
+# OS junk
+.DS_Store
+Thumbs.db

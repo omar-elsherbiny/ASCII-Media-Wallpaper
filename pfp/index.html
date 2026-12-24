@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>PFP Bayer Dither Studio</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="app">
+      <main class="workspace">
+        <header class="topbar">
+          <div class="brand">
+            <span class="brand-dot"></span>
+            <strong>PFP Dither Studio</strong>
+          </div>
+          <span id="meta-pill" class="meta-pill">Loading...</span>
+          <div class="topbar-actions">
+            <button id="compare-btn" type="button" class="btn ghost" title="Hold or press Space">
+              Hold: Original
+            </button>
+            <button id="add-images-btn" type="button" class="btn ghost">+ Add Images</button>
+            <input id="file-input" type="file" accept="image/*" multiple hidden />
+          </div>
+        </header>
+
+        <section id="stage" class="stage">
+          <canvas id="preview-canvas" hidden></canvas>
+          <div id="empty-state" class="empty-state">
+            <p>Drop images here or click <strong>+ Add Images</strong></p>
+            <span>Supports PNG, JPG, WebP · Drag canvas to pan · Scroll to zoom</span>
+          </div>
+          <span id="status-pill" class="status-pill" aria-live="polite"></span>
+        </section>
+
+        <footer class="filmstrip-wrap">
+          <div id="filmstrip" class="filmstrip"></div>
+        </footer>
+      </main>
+
+      <aside class="sidebar">
+        <section class="panel">
+          <h2>Saved Settings</h2>
+          <div class="save-row">
+            <input id="preset-name" type="text" maxlength="32" placeholder="Preset name..." />
+            <button id="save-preset-btn" type="button" class="btn secondary small">Save</button>
+          </div>
+          <div id="saved-preset-list" class="saved-grid"></div>
+        </section>
+
+        <section class="panel">
+          <h2>Palette Presets</h2>
+          <div id="preset-list" class="preset-grid"></div>
+          <div class="color-row">
+            <label class="color-field">
+              <span>Ink</span>
+              <input id="ink-color" type="color" value="#000733" />
+            </label>
+            <label class="color-field">
+              <span>Paper</span>
+              <input id="paper-color" type="color" value="#e8eaff" />
+            </label>
+            <button id="swap-colors" type="button" class="btn ghost small">Swap</button>
+          </div>
+
+          <label class="toggle-row">
+            <input id="accent-enabled" type="checkbox" />
+            <span>3rd Accent Color (horns / eyes)</span>
+          </label>
+          <div id="accent-body" class="sub-panel" hidden>
+            <div class="color-row">
+              <label class="color-field">
+                <span>Accent</span>
+                <input id="accent-color" type="color" value="#e6192e" />
+              </label>
+              <div id="hue-chips" class="hue-chips"></div>
+            </div>
+            <label class="slider-row">
+              <span>Target Hue <em id="accent-hue-val">0°</em></span>
+              <input id="accent-hue" type="range" min="0" max="359" step="1" value="0" />
+            </label>
+            <label class="slider-row">
+              <span>Saturation Gate <em id="accent-thresh-val">0.56</em></span>
+              <input id="accent-thresh" type="range" min="0.15" max="0.85" step="0.01" value="0.56" />
+            </label>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Background Cutout (Anime AI)</h2>
+          <label class="toggle-row">
+            <input id="cutout-enabled" type="checkbox" />
+            <span>Remove Background (isnet-anime)</span>
+          </label>
+          <div id="cutout-body" class="sub-panel" hidden>
+            <div class="color-row">
+              <label class="toggle-row">
+                <input id="use-custom-bg" type="checkbox" />
+                <span>Custom BG Color</span>
+              </label>
+              <input id="bg-color" type="color" value="#ff4d00" disabled />
+            </div>
+            <label class="slider-row">
+              <span>Cutout Edge <em id="cutout-thresh-val">0.50</em></span>
+              <input id="cutout-thresh" type="range" min="0.1" max="0.9" step="0.02" value="0.5" />
+            </label>
+            <label class="slider-row">
+              <span>Edge Softness <em id="cutout-soft-val">0.04</em></span>
+              <input id="cutout-soft" type="range" min="0" max="0.4" step="0.02" value="0.04" />
+            </label>
+            <div class="tool-bar">
+              <button id="tool-pan" type="button" class="btn ghost small active">Pan</button>
+              <button id="tool-erase" type="button" class="btn ghost small">Erase BG</button>
+              <button id="tool-keep" type="button" class="btn ghost small">Keep FG</button>
+              <button id="reset-mask" type="button" class="btn ghost small">Reset</button>
+            </div>
+            <label class="slider-row">
+              <span>Brush Size <em id="brush-size-val">22 px</em></span>
+              <input id="brush-size" type="range" min="6" max="80" step="2" value="22" />
+            </label>
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>Dither &amp; Levels</h2>
+          <label class="select-row">
+            <span>Algorithm</span>
+            <select id="dither-mode">
+              <option value="bayer4">Bayer 4×4 (Ref 1 Navy)</option>
+              <option value="bayer2">Bayer 2×2 (Coarse)</option>
+              <option value="bayer8">Bayer 8×8 (Fine)</option>
+              <option value="atkinson">Atkinson (Ref 4 Print)</option>
+              <option value="halftone">45° Halftone (Ref 3 Comic)</option>
+              <option value="flat">Flat Pixel (Ref 2 Clean)</option>
+            </select>
+          </label>
+          <label class="slider-row">
+            <span>Pixel Width <em id="pixel-width-val">192 px</em></span>
+            <input id="pixel-width" type="range" min="48" max="320" step="4" value="192" />
+          </label>
+          <label class="slider-row">
+            <span>Lineart Boost <em id="lineart-boost-val">0.42</em></span>
+            <input id="lineart-boost" type="range" min="0" max="1" step="0.02" value="0.42" />
+          </label>
+          <label class="toggle-row">
+            <input id="auto-expose" type="checkbox" checked />
+            <span>Auto-Exposure (subject-aware)</span>
+          </label>
+          <label class="slider-row">
+            <span>Exposure <em id="exposure-val">+0.00</em></span>
+            <input id="exposure" type="range" min="-0.4" max="0.4" step="0.01" value="0" />
+          </label>
+          <label class="slider-row">
+            <span>Black Floor <em id="shadow-clip-val">0.08</em></span>
+            <input id="shadow-clip" type="range" min="0" max="0.45" step="0.01" value="0.08" />
+          </label>
+          <label class="slider-row">
+            <span>White Ceiling <em id="highlight-clip-val">0.90</em></span>
+            <input id="highlight-clip" type="range" min="0.55" max="1" step="0.01" value="0.9" />
+          </label>
+          <label class="slider-row">
+            <span>Contrast <em id="contrast-val">1.25</em></span>
+            <input id="contrast" type="range" min="0.6" max="2.4" step="0.02" value="1.25" />
+          </label>
+          <label class="slider-row">
+            <span>Sharpen <em id="sharpen-val">0.45</em></span>
+            <input id="sharpen" type="range" min="0" max="1.5" step="0.05" value="0.45" />
+          </label>
+          <label class="slider-row">
+            <span>Paper Texture <em id="paper-grain-val">0.00</em></span>
+            <input id="paper-grain" type="range" min="0" max="1" step="0.02" value="0" />
+          </label>
+        </section>
+
+        <section class="panel">
+          <h2>Frame &amp; Export</h2>
+          <label class="select-row">
+            <span>Aspect</span>
+            <select id="aspect-mode">
+              <option value="square">1:1 Square (PFP)</option>
+              <option value="original">Original Ratio</option>
+            </select>
+          </label>
+          <label class="toggle-row">
+            <input id="circle-preview" type="checkbox" />
+            <span>Circle Avatar Guide (preview only)</span>
+          </label>
+          <label class="slider-row">
+            <span>Zoom <em id="zoom-val">1.00×</em></span>
+            <input id="zoom" type="range" min="1" max="4" step="0.02" value="1" />
+          </label>
+          <div class="inline-actions">
+            <button id="reset-crop" type="button" class="btn ghost small">Reset Crop</button>
+            <button id="reset-settings-btn" type="button" class="btn ghost small">Reset All</button>
+          </div>
+          <label class="select-row">
+            <span>Target PNG Size</span>
+            <select id="export-size">
+              <option value="512">~512 px (integer scale)</option>
+              <option value="1024" selected>~1024 px (integer scale)</option>
+              <option value="2048">~2048 px (integer scale)</option>
+            </select>
+          </label>
+          <div class="export-stack">
+            <button id="export-btn" type="button" class="btn primary">Export PNG</button>
+            <button id="export-all-btn" type="button" class="btn secondary">Export All</button>
+          </div>
+        </section>
+      </aside>
+    </div>
+
+    <script src="app.js"></script>
+  </body>
+</html>

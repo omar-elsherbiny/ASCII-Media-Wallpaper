@@ -1,0 +1,10 @@
+{
+  "name": "pfp-dither-studio",
+  "private": true,
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "build": "tsc -p tsconfig.json --noEmit && esbuild src/main.ts --bundle --format=iife --target=es2020 --outfile=app.js",
+    "test": "esbuild test/pfp.test.ts --bundle --platform=node --outfile=.test-out.js && node .test-out.js",
+    "start": "npm run build && node server.mjs"
+  }
+}
